@@ -70,7 +70,6 @@ onward.
 | Vite, Vitest, TypeScript | build and test | MIT / MIT / Apache-2.0 |
 | `@vitejs/plugin-basic-ssl` | local HTTPS dev | MIT |
 | Playwright | browser end-to-end tests with a fake camera/mic | Apache-2.0 |
-| vosk-browser + small English model (Tier 2, off by default, lazy-loaded) | on-device "help" keyword | Apache-2.0 |
 | RTMPose (MMPose) / trt_pose (Jetson track) | TensorRT pose | Apache-2.0 / MIT |
 | **Excluded:** Ultralytics YOLO (AGPL-3.0), any GPL code | — | — |
 
@@ -129,7 +128,13 @@ Each task is: Python reference → fixtures → TS port → parity + unit tests 
   activity time. Built: `carelens/sleep_sounds.py` + `web/src/core/sleepSounds.ts` (pauses in
   breathing sounds, fall sound cue), per-label YAMNet detectors in `params.audio_events`, night mode
   (Wake Lock, dimmed, mic-only), session summaries in the export. Experimental; not a sleep test.
-- **W11** optional "help" keyword (Vosk, off by default)
+- **W11** optional "help" keyword: **dropped (2026-11-28).** A CSP spike showed vosk-browser 0.0.8
+  (the only permissive in-browser recogniser found; unmaintained since 2022) runs Emscripten
+  embind's `new Function(...)` inside its worker, so it needs `'unsafe-eval'` site-wide, which
+  would weaken the no-upload/no-injection protection for every feature. The model's Apache-2.0
+  licence is also stated only on the vendor's web page, not inside the archive. W10's possible
+  distress sounds (screaming, crying) already give a voice-based check-in. Revisit only with a
+  recogniser that runs under the current CSP.
 
 **Not offered, explained in the UI:** SpO₂, blood pressure, glucose, temperature, any disease
 or diagnosis, emotion/mental-health scores, stroke/asymmetry screening, age or identity.

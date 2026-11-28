@@ -80,7 +80,6 @@ server only, for Vite's HMR). A test checks the built `index.html` for the CSP a
 | `@vitejs/plugin-basic-ssl` | local HTTPS dev | MIT |
 | Playwright (external, not a dependency yet) | browser end-to-end checks | Apache-2.0 |
 | MediaPipe Pose (Python), OpenCV, NumPy, SciPy | Python reference pipeline | Apache-2.0 / Apache-2.0 / BSD / BSD |
-| Planned: vosk-browser + small English model | optional "help" keyword (off by default) | Apache-2.0 |
 | **Excluded:** Ultralytics YOLO (AGPL-3.0), any GPL code | | |
 
 npm licences in `web/package-lock.json`: MIT, Apache-2.0, plus two build-time-only packages that
