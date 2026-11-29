@@ -12,8 +12,8 @@ test.use({ launchOptions: launch(`--use-file-for-fake-video-capture=${clip.path}
 
 test('HRV card reports after 60 s of contact, close to the true RMSSD, and the export holds the summary', async ({ page }) => {
   await page.goto('/');
-  await page.locator('#mode-fingertip').check();
   await page.locator('#start').click();
+  await page.locator('#tile-fingertip').click();
   const hrv = page.locator('#fp-hrv');
   await expect(hrv).toContainText('Hold steady for 60 s');
   await expect(hrv).toHaveText(/^RMSSD \d+ ms, SDNN \d+ ms$/, { timeout: 150_000 });
@@ -27,6 +27,8 @@ test('HRV card reports after 60 s of contact, close to the true RMSSD, and the e
   await expect(page.locator('#fp-hrv-card')).toContainText('Experimental. Short recordings at camera frame rates give rough values');
   await page.waitForTimeout(3000); // hold on: the summary row is updated in place, never duplicated
 
+  await page.locator('#fp-stop').click(); // result screen: downloads and the HRV line
+  await expect(page.locator('#result-hrv')).toContainText('RMSSD');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#dl-json').click()]);
   const jsonPath = join(TMP, 'fingertip-hrv-session.json');
   await dl.saveAs(jsonPath);

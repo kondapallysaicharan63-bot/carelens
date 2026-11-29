@@ -9,6 +9,7 @@ import type { FrameMeta } from '../capture/frames';
 import { HRV_NOTE, buildHrvCard, type HrvCard } from './hrvCard';
 import { assertHrvParams, hrvResult, type HrvParams, type HrvResult } from '../core/hrv';
 import { el } from './dom';
+import { buildHero } from './hero';
 
 export const PPG_PARAMS = assertContactPpgParams(params.contact_ppg as ContactPpgParams);
 export const HRV_PARAMS = assertHrvParams(params.hrv as HrvParams);
@@ -179,14 +180,14 @@ export interface FingertipView {
   hrvRoot: HTMLElement;
   video: HTMLVideoElement;
   status: HTMLElement;
+  /** the row for the Stop / finish button(s) */
+  actions: HTMLElement;
   setNoTorchNote(show: boolean): void;
   hooks: FingertipHooks;
 }
 
-/** Builds the live panel: instruction, preview, waveform, BPM (only when reported), quality, guidance, 30 s result. */
-export function buildFingertipView(
-  meter: (q: number | null) => HTMLElement,
-): FingertipView {
+/** Builds the live panel: instruction, preview, waveform, one hero BPM (only when reported) in a quality ring, guidance, 30 s progress and result. */
+export function buildFingertipView(): FingertipView {
   const video = el('video', { playsinline: '', muted: '', autoplay: '', 'aria-label': 'Camera preview (your fingertip)' });
   video.muted = true;
   video.playsInline = true;
@@ -204,28 +205,23 @@ export function buildFingertipView(
   poly.setAttribute('stroke-width', '2');
   poly.setAttribute('vector-effect', 'non-scaling-stroke');
   svg.append(poly);
-  const bpm = el('p', { class: 'value muted', id: 'fp-bpm' }, 'No reading yet');
-  const meterSlot = el('div', { class: 'meter-slot' }, meter(null));
-  const guide = el('p', { class: 'guidance', id: 'fp-guidance', role: 'status' }, guidance('idle'));
-  const prog = el('progress', { max: String(MEASURE_S), value: '0', 'aria-label': 'Measurement progress' });
-  const progText = el('p', { class: 'note', id: 'fp-progress' }, `Measurement: 0 / ${MEASURE_S} s`);
-  const result = el('p', { class: 'value', id: 'fp-result' });
+  const hero = buildHero({ label: 'Heart rate', unit: 'bpm', progressMax: MEASURE_S, ids: { value: 'fp-bpm', guidance: 'fp-guidance', progressText: 'fp-progress' } });
+  hero.setGuidance(guidance('idle'));
+  hero.setProgress(0, `Measurement: 0 / ${MEASURE_S} s`);
+  const result = el('p', { class: 'result-line', id: 'fp-result' });
   result.hidden = true;
+  const actions = el('div', { class: 'btnrow actions' });
   const root = el(
     'section',
-    { class: 'panel live fingertip', 'aria-labelledby': 'h-fp' },
-    el('div', { class: 'card-head' }, el('h2', { id: 'h-fp' }, 'Heart rate (fingertip)'), el('span', { class: 'tag' }, 'Tier 1')),
+    { class: 'measure fingertip', 'aria-labelledby': 'h-fp' },
+    el('div', { class: 'measure-head' }, el('h2', { id: 'h-fp' }, 'Fingertip heart rate'), el('span', { class: 'tag' }, 'Most accurate')),
     el('p', { class: 'instructions', id: 'fp-instructions' }, INSTRUCTIONS),
     noTorch,
+    el('div', { class: 'measure-grid' },
+      el('div', { class: 'stage' }, el('div', { class: 'preview' }, video), svg),
+      el('div', { class: 'readout' }, hero.root, result)),
+    actions,
     status,
-    el('div', { class: 'preview small' }, video),
-    svg,
-    bpm,
-    meterSlot,
-    guide,
-    prog,
-    progText,
-    result,
     el('p', { class: 'note' }, 'A wellbeing trend from the camera, not a medical measurement. Nothing leaves this device.'),
   );
   const hrvCard: HrvCard = buildHrvCard(HRV_PARAMS.min_duration_s);
@@ -233,17 +229,11 @@ export function buildFingertipView(
     onHrv: (res, segS, _epoch, last) => hrvCard.update(res, segS, last),
     onWave: (points) => poly.setAttribute('points', points),
     onUpdate(u, m, settleLeft) {
-      if (u.reported && u.bpm !== null) {
-        bpm.textContent = `${u.bpm.toFixed(0)} bpm`; // rounding happens here, not in the core
-        bpm.classList.remove('muted');
-      } else {
-        bpm.textContent = 'No reading yet';
-        bpm.classList.add('muted');
-      }
-      meterSlot.replaceChildren(meter(u.snr !== null ? u.quality : null));
-      guide.textContent = guidance(u.reason, settleLeft);
-      prog.value = m.elapsedS;
-      progText.textContent = `Measurement: ${Math.floor(m.elapsedS)} / ${MEASURE_S} s (${m.reported} readings)`;
+      if (u.reported && u.bpm !== null) hero.setValue(u.bpm.toFixed(0)); // rounding happens here, not in the core
+      else hero.setValue(null);
+      hero.setQuality(u.snr !== null ? u.quality : null);
+      hero.setGuidance(guidance(u.reason, settleLeft));
+      hero.setProgress(m.elapsedS / MEASURE_S, `Measurement: ${Math.floor(m.elapsedS)} / ${MEASURE_S} s (${m.reported} readings)`);
       if (m.done) {
         result.hidden = false;
         result.textContent =
@@ -253,5 +243,5 @@ export function buildFingertipView(
       }
     },
   };
-  return { root, hrvRoot: hrvCard.section, video, status, setNoTorchNote: (show) => { noTorch.hidden = !show; }, hooks };
+  return { root, hrvRoot: hrvCard.section, video, status, actions, setNoTorchNote: (show) => { noTorch.hidden = !show; }, hooks };
 }

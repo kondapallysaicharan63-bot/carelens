@@ -6,26 +6,6 @@ import { el } from './dom';
 export const NIGHT_TITLE = 'Night mode';
 export const NIGHT_HINT = 'Put the phone near the bed with the microphone facing you. Sounds are analysed on this device only; nothing is recorded or sent.';
 
-export interface Choices { camera: boolean; mic: boolean }
-
-/**
- * Camera / microphone ticks around night mode. Night mode needs the microphone: ticking it forces the microphone on (and locked) and
- * starts camera-off (the camera may be ticked again); unticking it restores exactly what was chosen before.
- */
-export class NightChoices {
-  private prev: Choices | null = null;
-  /** `on`: night mode ticked; `cur`: the current ticks. Returns the ticks to show and whether the microphone tick is locked. */
-  apply(on: boolean, cur: Choices): Choices & { micLocked: boolean } {
-    if (on) {
-      this.prev ??= { ...cur };
-      return { camera: false, mic: true, micLocked: true };
-    }
-    const p = this.prev ?? cur;
-    this.prev = null;
-    return { ...p, micLocked: false };
-  }
-}
-
 export const NIGHT_NO_MIC = 'No microphone is available, so night mode cannot listen. Allow the microphone and start again.';
 export const NIGHT_WAITING = 'Starting the microphone…';
 export const NIGHT_LISTENING = 'Listening… results appear here.';

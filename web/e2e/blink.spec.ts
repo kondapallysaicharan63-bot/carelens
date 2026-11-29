@@ -14,6 +14,7 @@ test('blink card: a scripted 15 per minute pattern is reported within 1 per minu
   await page.addInitScript((s) => { (window as unknown as { __E2E_FACE__: unknown }).__E2E_FACE__ = s; }, script);
   await page.goto('/');
   await page.locator('#start').click();
+  await page.locator('#open-all').click(); // consent -> home -> the full list of readings
 
   const card = page.locator('#blink-card');
   await expect(card).toContainText('Blinks & eyes-closed time');

@@ -43,9 +43,9 @@ export function buildExportPanel(): ExportPanel {
   const save = el('input', { type: 'checkbox', id: 'save-summary' });
   const list = el('ul', { class: 'saved-list', id: 'saved-list' });
   const empty = el('p', { class: 'note', id: 'saved-empty' }, 'No saved summaries.');
-  const del = el('button', { type: 'button', class: 'btn ghost', id: 'delete-all' }, 'Delete all saved data');
+  const del = el('button', { type: 'button', class: 'btn danger', id: 'delete-all' }, 'Delete all saved data');
   const confirmText = el('span', {}, 'Delete all saved summaries and remembered settings on this device?');
-  const yes = el('button', { type: 'button', class: 'btn', id: 'delete-confirm' }, 'Yes, delete');
+  const yes = el('button', { type: 'button', class: 'btn danger solid', id: 'delete-confirm' }, 'Yes, delete');
   const no = el('button', { type: 'button', class: 'btn ghost', id: 'delete-cancel' }, 'Cancel');
   const confirmRow = el('div', { class: 'btnrow', id: 'delete-confirm-row', role: 'alertdialog', 'aria-label': 'Confirm delete' }, confirmText, yes, no);
   confirmRow.hidden = true;

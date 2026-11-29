@@ -11,8 +11,8 @@ test.use({ launchOptions: launch(`--use-file-for-fake-video-capture=${video}`) }
 
 test('fingertip heart rate from a synthetic 72 bpm clip, export and accuracy round trip', async ({ page }) => {
   await page.goto('/');
-  await page.locator('#mode-fingertip').check();
   await page.locator('#start').click();
+  await page.locator('#tile-fingertip').click(); // consent -> home -> fingertip heart rate
 
   // the HRV card is present but inactive until 60 s of steady contact
   await expect(page.locator('#fp-hrv')).toContainText('Hold steady for 60 s');
@@ -29,6 +29,13 @@ test('fingertip heart rate from a synthetic 72 bpm clip, export and accuracy rou
   console.log(`fingertip: HR card readings ${JSON.stringify(reads)} (truth ${BPM})`);
   expect(reads.length).toBeGreaterThanOrEqual(5);
   for (const v of reads) expect(Math.abs(v - BPM)).toBeLessThanOrEqual(3);
+
+  // Stop ends the capture and shows the result screen, with the downloads
+  await page.locator('#fp-stop').click();
+  await expect(page.locator('#result-value')).toHaveText(/^\d+ bpm$/);
+  await expect(page.locator('#result-range')).toHaveText(/^\d+–\d+ bpm$/);
+  await expect(page.locator('#result-duration')).toBeVisible();
+  await expect(page.locator('#measure-again')).toBeVisible();
 
   // export (Blob download) -> schema-valid, reported hr_fingertip estimates
   const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#dl-json').click()]);

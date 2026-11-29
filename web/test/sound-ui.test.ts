@@ -8,7 +8,6 @@ import { SessionRecorder } from '../src/export/recorder';
 import { pausesSummary, snoringSummary, talkingSummary } from '../src/export/sounds';
 import { validateSession } from '../src/export/schema';
 import { DISTRESS_TEXT, EventLog, FALL_CUE_TEXT, FALL_TEXT, eventText } from '../src/ui/eventLog';
-import { NightChoices } from '../src/ui/nightMode';
 import { PAUSES_NO_MODEL, SOUNDS_NO_MODEL, PAUSES_NOTE, PAUSES_TITLE, PAUSES_WAIT, SNORING_NOTE, TALKING_NOTE, TALKING_TITLE, pausesDurations, pausesRate, pausesText, snoringHours, snoringText, talkingHours, talkingText } from '../src/ui/sleepCards';
 import { SoundCheckins } from '../src/ui/soundCheckins';
 import { NIGHT_HINT } from '../src/ui/nightMode';
@@ -255,15 +254,5 @@ describe('sound model unavailable', () => {
     expect(PAUSES_NO_MODEL).toBe("Pause counting needs the sound model, which didn't load.");
     expect(SOUNDS_NO_MODEL).toContain('sound model');
     expect(PAUSES_NO_MODEL).not.toMatch(/apn?oea|diagnos|emergenc/i);
-  });
-});
-
-describe('NightChoices', () => {
-  it('forces the microphone on and locked, camera off; unticking restores the earlier choices', () => {
-    const n = new NightChoices();
-    expect(n.apply(true, { camera: true, mic: false })).toEqual({ camera: false, mic: true, micLocked: true });
-    expect(n.apply(true, { camera: true, mic: true })).toEqual({ camera: false, mic: true, micLocked: true }); // re-ticking the camera in night mode does not overwrite the saved choice
-    expect(n.apply(false, { camera: false, mic: true })).toEqual({ camera: true, mic: false, micLocked: false });
-    expect(n.apply(false, { camera: false, mic: false })).toEqual({ camera: false, mic: false, micLocked: false }); // never ticked: nothing to restore
   });
 });

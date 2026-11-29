@@ -29,6 +29,7 @@ test('desk framing: present, posture withheld with guidance, fall check paused; 
   await page.goto('/');
   await expect(page.locator('#details')).toBeHidden(); // off by default
   await page.locator('#start').click();
+  await page.locator('#open-all').click(); // consent -> home -> the full list of readings
 
   await expect(page.locator('#inview-value')).toHaveText('In view: yes', { timeout: 60_000 });
   await expect(page.locator('#inview-note')).toContainText('Upper body in view');

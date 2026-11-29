@@ -11,6 +11,7 @@ async function runHandTest(page: import('@playwright/test').Page, script: Return
   await page.addInitScript((s) => { (window as unknown as { __E2E_HAND__: unknown }).__E2E_HAND__ = s; }, script);
   await page.goto('/');
   await page.locator('#start').click();
+  await page.locator('#tile-hand').click(); // consent -> home -> hand steadiness
   await page.locator('#tm-pick').click();
   await expect(page.locator('#tm-instructions')).toContainText('Hold your hand out in front of the camera, palm facing the camera, fingers spread, about 40–60 cm away, for 15 seconds. Rest your elbow if you need to.');
   await expect(page.locator('#tm-comfort')).toContainText('Rest your elbow');

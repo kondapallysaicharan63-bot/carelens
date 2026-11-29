@@ -14,6 +14,7 @@ test('possible pauses in breathing sounds: synthetic breath WAV with one 15 s ga
   await page.locator('#consent-camera').uncheck();
   await page.locator('#consent-mic').check();
   await page.locator('#start').click();
+  await page.locator('#open-all').click(); // consent -> home -> the full list of readings
 
   const count = page.locator('#pause-count');
   await expect(page.locator('#cough-status')).toContainText('Listening on this device', { timeout: 60_000 });

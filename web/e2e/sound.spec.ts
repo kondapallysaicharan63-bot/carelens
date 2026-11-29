@@ -12,6 +12,7 @@ test('breathing from sound: synthetic 15/min breath noise, no coughs', async ({ 
   await page.locator('#consent-camera').uncheck();
   await page.locator('#consent-mic').check();
   await page.locator('#start').click();
+  await page.locator('#tile-sound').click(); // consent -> home -> breathing by sound
 
   const val = page.locator('#brs-value');
   await expect(val).toHaveText(/^\d+ breaths\/min$/, { timeout: 150_000 });
@@ -27,6 +28,9 @@ test('breathing from sound: synthetic 15/min breath noise, no coughs', async ({ 
   await expect(page.locator('#cough-count')).toHaveText('Cough sounds this session: 0');
   await expect(page.locator('#cough-status')).toContainText('Listening on this device'); // the sound model really ran
 
+  await expect(page.locator('#hero-value')).toHaveText(/^15 breaths\/min$/); // the hero number
+  await page.locator('#stop-btn').click(); // result screen holds the downloads
+  await expect(page.locator('#result-value')).toHaveText(/^15 breaths\/min$/);
   const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#dl-json').click()]);
   const session = JSON.parse(readFileSync((await dl.path())!, 'utf8')) as SessionExport;
   expect(validateSession(session)).toEqual([]);

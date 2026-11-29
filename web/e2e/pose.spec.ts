@@ -11,6 +11,7 @@ test('pose chain: scripted sudden fall raises the check-in banner and exports th
   await page.addInitScript((s) => { (window as unknown as { __E2E_POSE__: unknown }).__E2E_POSE__ = s; }, script);
   await page.goto('/');
   await page.locator('#start').click();
+  await page.locator('#open-all').click(); // consent -> home -> the full list of readings
 
   const posture = page.locator('#posture-value');
   const banner = page.locator('#checkin-banner');

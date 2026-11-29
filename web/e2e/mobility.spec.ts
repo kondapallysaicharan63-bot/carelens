@@ -11,6 +11,7 @@ test('movement tests: scripted 30 s chair stand counts the scripted reps and exp
   await page.addInitScript((s) => { (window as unknown as { __E2E_POSE__: unknown }).__E2E_POSE__ = s; }, script);
   await page.goto('/');
   await page.locator('#start').click();
+  await page.locator('#tile-movement').click(); // consent -> home -> movement tests
 
   // pick -> safety screen first, explicit "I'm ready"
   await page.locator('#mv-pick-chair_stand_30s').click();

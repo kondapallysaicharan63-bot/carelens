@@ -20,19 +20,12 @@ const download = async (page: import('@playwright/test').Page): Promise<SessionE
 test('night mode, microphone only: scripted scream raises the distress banner; scripted speech adds talking time; snoring counts', async ({ page }) => {
   await script(page);
   await page.goto('/');
-  await page.locator('#consent-mic').uncheck();
-  await page.locator('#consent-camera').check();
-  await page.locator('#consent-night').check();
-  await expect(page.locator('#consent-camera')).not.toBeChecked();
-  await expect(page.locator('#consent-mic')).toBeChecked();
-  await expect(page.locator('#consent-mic')).toBeDisabled(); // night mode needs the microphone
-  await page.locator('#consent-night').uncheck(); // the earlier choices come back
-  await expect(page.locator('#consent-camera')).toBeChecked();
-  await expect(page.locator('#consent-mic')).not.toBeChecked();
-  await expect(page.locator('#consent-mic')).toBeEnabled();
-  await page.locator('#consent-night').check();
-  await page.locator('#consent-camera').uncheck(); // microphone only
+  await page.locator('#start').click(); // microphone is off by default: night mode is offered but disabled
+  await expect(page.locator('#tile-night')).toBeDisabled();
+  await page.locator('#change-permissions').click();
+  await page.locator('#consent-mic').check();
   await page.locator('#start').click();
+  await page.locator('#tile-night').click(); // microphone only: the camera is not opened in night mode
 
   await expect(page.locator('html')).toHaveAttribute('data-night', 'on');
   await expect(page.locator('#night-plug')).toHaveText('Keep the phone plugged in');
@@ -76,7 +69,12 @@ test('night mode, microphone only: scripted scream raises the distress banner; s
   expect(talking!.minutes!).toBeGreaterThan(0);
   expect(snoring).toMatchObject({ reported: true, count: 1 });
   await page.locator('button', { hasText: 'Stop' }).click();
-  await expect(page.locator('#last-sound-summary')).toContainText('Snoring sounds: 1');
+  await expect(page.locator('#last-sound-summary')).toContainText('Snoring sounds: 1'); // the summary screen after Stop
+  await expect(page.locator('#summary-events')).toHaveText('1');
+  const after = await download(page); // the session can still be downloaded after Stop (night mode included)
+  expect(after.events.filter((e) => e.kind === 'distress_sound')).toHaveLength(1);
+  await expect(page.locator('#delete-all')).toBeVisible();
+  await page.locator('#result-done').click();
   await expect(page.locator('html')).not.toHaveAttribute('data-night', 'on');
 });
 
@@ -86,6 +84,7 @@ const startFall = async (page: import('@playwright/test').Page) => {
   await page.goto('/');
   await page.locator('#consent-mic').check();
   await page.locator('#start').click();
+  await page.locator('#open-all').click();
 };
 const CUE = 'Possible fall — with a sound cue — check-in suggested';
 

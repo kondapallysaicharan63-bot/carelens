@@ -7,6 +7,15 @@ export interface ConsentState {
   started: boolean;
 }
 
+/** A started, throw-away consent for exactly the devices one mode opens (e.g. fingertip: camera only, never the microphone). */
+export function consentFor(camera: boolean, mic: boolean): Consent {
+  const c = new Consent();
+  c.setCamera(camera);
+  c.setMic(mic);
+  c.start();
+  return c;
+}
+
 /** Consent state machine. No capture may open until `start()` succeeds (user gesture). */
 export class Consent {
   state: ConsentState = { camera: true, mic: false, started: false };

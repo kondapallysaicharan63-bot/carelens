@@ -14,18 +14,22 @@ import { BLINK_TITLE, makeCard, TIER1, TIER2, type Card } from './cards';
 import { buildFingertipView, FingertipSession, HRV_PARAMS } from './fingertip';
 import { HRV_NOTE, HRV_OFF_TEXT } from './hrvCard';
 import { HrvRecorder } from '../export/hrv';
-import { buildFaceCard, FaceHrSession, type FaceCard } from './faceHr';
+import { buildFaceCard, FaceHrSession, faceGuidanceText, LIMITS_NOTE, type FaceCard, type FaceLoadState } from './faceHr';
 import { qualityMeter } from './quality';
 import { buildPoseCards, type PoseCards } from './poseCards';
 import { buildCheckinSurface } from './checkinSurface';
 import { buildSleepCards, PAUSES_NOTE, PAUSES_TITLE, SNORING_NOTE, SNORING_TITLE, TALKING_NOTE, TALKING_TITLE, type SleepCards } from './sleepCards';
 import { SoundCheckins } from './soundCheckins';
-import { buildNightPanel, setNightClass, NightChoices, NIGHT_LISTENING, NIGHT_NO_MIC, type NightPanel } from './nightMode';
+import { buildNightPanel, setNightClass, NIGHT_LISTENING, NIGHT_NO_MIC, type NightPanel } from './nightMode';
 import { WakeLockKeeper } from '../capture/wakeLock';
-import { buildAudioCards, buildAudioOffCards, type AudioCards } from './audioCards';
+import { BREATH_SOUND_NOTE, breathSoundGuidance, buildAudioCards, buildAudioOffCards, type AudioCards } from './audioCards';
+import { buildHero, ProgressClock, soundHeroQuality, type Hero } from './hero';
+import { icon } from './icons';
+import { buildHome, type ViewId } from './home';
+import { buildResult, buildSessionSummary, type ResultSpec } from './result';
 import { AudioSession, EVENT_PARAMS } from '../capture/audioSession';
 import { createYamnet } from '../capture/yamnet';
-import { Consent, DISCLAIMER } from './consent';
+import { Consent, consentFor, DISCLAIMER } from './consent';
 import { el } from './dom';
 import { NOT_OFFERED } from './notOffered';
 import { buildExportPanel } from './exportPanel';
@@ -41,7 +45,21 @@ import { buildDetailsPanel, Diagnostics, FpsMeter, type ModelName } from './diag
 import { framingOf } from '../core/features';
 
 type Theme = 'auto' | 'light' | 'dark';
-type Mode = 'standard' | 'fingertip';
+type CaptureView = Exclude<ViewId, 'fingertip'> | 'all';
+type AnyView = ViewId | 'all';
+
+/** Which devices each mode opens (further limited by what the person allowed on the first screen). */
+const WANTS: Record<CaptureView, { cam: boolean; mic: boolean }> = {
+  quick: { cam: true, mic: false }, sound: { cam: false, mic: true }, movement: { cam: true, mic: false }, hand: { cam: true, mic: false },
+  room: { cam: true, mic: true }, night: { cam: false, mic: true }, all: { cam: true, mic: true },
+};
+const HERO_SECONDS = 60;
+const SUMMARY_TITLE: Record<AnyView, string> = { quick: 'Quick check', fingertip: 'Fingertip heart rate', sound: 'Breathing by sound', movement: 'Movement tests', hand: 'Hand steadiness', room: 'Room check-ins', night: 'Night mode', all: 'All readings' };
+const RESULTS: Partial<Record<AnyView, ResultSpec>> = {
+  quick: { title: 'Quick check', metric: 'hr_face', label: 'Heart rate (face)', unit: 'bpm', also: [{ metric: 'br_camera', label: 'Breathing (camera)', unit: 'breaths/min' }], note: LIMITS_NOTE },
+  fingertip: { title: 'Fingertip heart rate', metric: 'hr_fingertip', label: 'Heart rate (fingertip)', unit: 'bpm', hrv: true, note: 'Fingertip readings are the steadiest option here.' },
+  sound: { title: 'Breathing by sound', metric: 'br_sound', label: 'Breathing rate (sound)', unit: 'breaths/min', note: BREATH_SOUND_NOTE },
+};
 
 export function mountApp(root: HTMLElement): void {
   const consent = new Consent();
@@ -56,18 +74,10 @@ export function mountApp(root: HTMLElement): void {
   let audioCards: AudioCards | null = null;
   let movementTests: MovementTests | null = null;
   let tremorTest: TremorTest | null = null;
-  let mode: Mode = 'standard';
   // Night mode (phone near the bed): microphone first, dimmed page, screen kept awake where the browser allows it.
-  let night = false;
-  const nightChoices = new NightChoices();
-  /** night mode actually running (ticked AND a microphone) */
-  let nightRun = false;
   let wake: WakeLockKeeper | null = null;
   let soundCheckins: SoundCheckins | null = null;
   let lastSoundSummary: string | null = null;
-  // The user's standard-mode toggles, kept while fingertip mode forces camera-only.
-  let stdCamera = consent.state.camera;
-  let stdMic = consent.state.mic;
   const dataPanel = buildExportPanel();
   let recorder: SessionRecorder | null = null;
   const startRecorder = (modes: RecMode[]): SessionRecorder => {
@@ -107,7 +117,7 @@ export function mountApp(root: HTMLElement): void {
   let theme = (safeGet('theme') as Theme | null) ?? 'auto';
   applyTheme(theme);
   const themeBtn = el('button', { type: 'button', class: 'btn ghost', 'aria-label': 'Change colour theme' });
-  const themeLabel = () => (themeBtn.textContent = `Theme: ${theme}`);
+  const themeLabel = () => themeBtn.replaceChildren(icon('theme', 'icon sm'), el('span', {}, `Theme: ${theme}`));
   themeLabel();
   themeBtn.addEventListener('click', () => {
     theme = theme === 'auto' ? 'light' : theme === 'light' ? 'dark' : 'auto';
@@ -119,106 +129,105 @@ export function mountApp(root: HTMLElement): void {
   const header = el(
     'header',
     { class: 'site-header' },
-    el('div', { class: 'wrap bar' }, el('h1', {}, 'CareLens'), el('nav', {}, el('a', { href: '#not-offered' }, 'Not offered'), details.toggle, themeBtn)),
+    el('div', { class: 'wrap bar' }, el('div', { class: 'brand' }, icon('logo', 'icon logo'), el('h1', {}, 'CareLens')), el('nav', {}, details.toggle, themeBtn)),
   );
-  const main = el('main', { class: 'wrap' });
-  const footer = el('footer', { class: 'wrap foot' }, el('p', {}, 'Not a medical device. Nothing leaves your device: no uploads, no accounts, no tracking.'));
-  root.replaceChildren(header, el('div', { class: 'wrap' }, details.root), main, footer);
-
-  const notOffered = el('section', { id: 'not-offered', class: 'panel' }, el('h2', {}, 'Why some measurements aren’t offered'));
+  const main = el('main', { class: 'wrap', id: 'main', tabindex: '-1' });
+  const notOffered = el('section', { id: 'not-offered', class: 'wrap panel not-offered', 'aria-labelledby': 'h-no' }, el('h2', { id: 'h-no' }, 'Why some measurements aren’t offered'));
   const dl = el('dl', { class: 'no-list' });
   for (const n of NOT_OFFERED) dl.append(el('dt', {}, n.name), el('dd', {}, n.reason));
-  notOffered.append(dl);
+  const noClose = el('button', { type: 'button', class: 'btn ghost', id: 'not-offered-close' }, 'Close');
+  notOffered.append(dl, noClose);
+  notOffered.hidden = true;
+  noClose.addEventListener('click', () => { notOffered.hidden = true; });
+  const noLink = el('a', { href: '#not-offered', class: 'foot-link' }, 'Why some measurements aren’t offered');
+  noLink.addEventListener('click', (e) => { e.preventDefault(); notOffered.hidden = false; notOffered.scrollIntoView?.({ block: 'start' }); });
+  const footer = el('footer', { class: 'wrap foot' }, el('p', { class: 'foot-line' }, icon('lock', 'icon sm'), 'Not a medical device · Nothing leaves your device'), noLink);
+  root.replaceChildren(header, el('div', { class: 'wrap' }, details.root), main, notOffered, footer);
+
+  /** swap the whole screen; scrolls to the top so the new screen starts at its heading */
+  function setScreen(...nodes: (Node | null)[]): void {
+    main.replaceChildren(...nodes.filter((n): n is Node => n !== null));
+    if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+  }
 
   // ---- consent screen ----
   function showConsent(error?: string): void {
     stopAll();
     consent.stop();
-    const cam = el('input', { type: 'checkbox', id: 'consent-camera' });
-    const mic = el('input', { type: 'checkbox', id: 'consent-mic' });
-    cam.checked = stdCamera;
-    mic.checked = stdMic;
-    const start = el('button', { type: 'button', class: 'btn primary', id: 'start' }, 'Start');
-    const micRow = el('label', { class: 'toggle' }, mic, el('span', {}, 'Use microphone'));
-    const nightBox = el('input', { type: 'checkbox', id: 'consent-night' });
-    nightBox.checked = night;
-    const nightRow = el('label', { class: 'toggle' }, nightBox, el('span', {}, 'Night mode: phone near the bed, microphone only (camera optional), screen dimmed and kept awake'));
-    const modeStd = el('input', { type: 'radio', name: 'mode', id: 'mode-standard', value: 'standard' });
-    const modeFp = el('input', { type: 'radio', name: 'mode', id: 'mode-fingertip', value: 'fingertip' });
-    modeStd.checked = mode === 'standard';
-    modeFp.checked = mode === 'fingertip';
+    const cam = el('input', { type: 'checkbox', id: 'consent-camera', class: 'switch' });
+    const mic = el('input', { type: 'checkbox', id: 'consent-mic', class: 'switch' });
+    cam.checked = consent.state.camera;
+    mic.checked = consent.state.mic;
+    const start = el('button', { type: 'button', class: 'btn primary wide', id: 'start' }, 'Continue');
     const sync = () => {
-      mode = modeFp.checked ? 'fingertip' : 'standard';
-      if (mode === 'fingertip') {
-        mic.checked = false; // fingertip mode needs the camera only (the standard choices are kept)
-        cam.checked = true;
-      } else {
-        cam.checked = stdCamera;
-        mic.checked = stdMic;
-      }
-      micRow.hidden = nightRow.hidden = mode === 'fingertip';
-      mic.disabled = night && mode === 'standard'; // night mode needs the microphone
-      cam.disabled = mode === 'fingertip';
-      start.textContent = mode === 'fingertip' ? 'Start fingertip heart rate' : 'Start';
       consent.setCamera(cam.checked);
       consent.setMic(mic.checked);
       start.disabled = !consent.canStart();
+      hint.hidden = consent.canStart();
     };
-    modeStd.addEventListener('change', sync);
-    modeFp.addEventListener('change', sync);
-    cam.addEventListener('change', () => {
-      if (mode === 'standard') stdCamera = cam.checked;
-      sync();
-    });
-    mic.addEventListener('change', () => {
-      if (mode === 'standard') stdMic = mic.checked;
-      sync();
-    });
-    nightBox.addEventListener('change', () => {
-      night = nightBox.checked;
-      const c = nightChoices.apply(night, { camera: stdCamera, mic: stdMic }); // microphone forced on and locked; camera off but tickable; unticking restores the old choices
-      stdCamera = c.camera;
-      stdMic = c.mic;
-      sync();
-    });
+    const hint = el('p', { class: 'note' }, 'Turn on at least one to continue.');
+    cam.addEventListener('change', sync);
+    mic.addEventListener('change', sync);
     start.addEventListener('click', () => {
       sync();
-      if (consent.start()) void (mode === 'fingertip' ? beginFingertip() : beginCapture());
+      if (consent.start()) showHome();
     });
-    sync();
     const errBox = el('p', { class: 'error', role: 'alert' }, error ?? '');
     errBox.hidden = !error;
-    main.replaceChildren(
+    const row = (input: HTMLInputElement, title: string, desc: string, ic: 'camera' | 'sound') =>
+      el('label', { class: 'perm' }, el('span', { class: 'perm-icon' }, icon(ic)), el('span', { class: 'perm-text' }, el('span', { class: 'perm-title' }, title), el('span', { class: 'perm-desc' }, desc)), input);
+    setScreen(
       el(
         'section',
-        { class: 'panel consent' },
-        el('h2', {}, 'Before you start'),
-        ...(lastSoundSummary ? [el('p', { class: 'note', id: 'last-sound-summary' }, 'Last session — ' + lastSoundSummary)] : []),
-        el('p', { class: 'disclaimer', id: 'disclaimer' }, DISCLAIMER),
-        el('p', {}, 'Everything is processed on this device. Video and sound are never uploaded or saved. Choose what to allow; you can change this each time.'),
-        el(
-          'fieldset',
-          { class: 'modes' },
-          el('legend', {}, 'What to measure'),
-          el('label', { class: 'toggle' }, modeStd, el('span', {}, 'Camera and microphone checks')),
-          el('label', { class: 'toggle' }, modeFp, el('span', {}, 'Heart rate (fingertip): back camera and flash')),
-        ),
-        el('label', { class: 'toggle' }, cam, el('span', {}, 'Use camera')),
-        micRow,
-        nightRow,
-        el('p', { class: 'note' }, 'Night mode shows snoring sounds, possible pauses in breathing sounds and talking time. It is not a sleep test.'),
+        { class: 'consent', 'aria-labelledby': 'h-consent' },
+        el('h2', { id: 'h-consent' }, 'Welcome to CareLens'),
+        el('p', { class: 'lead' }, 'Simple wellbeing checks from your camera and microphone, worked out on this device.'),
+        el('p', { class: 'disclaimer', id: 'disclaimer' }, icon('alert', 'icon sm'), el('span', {}, DISCLAIMER)),
+        el('p', {}, 'Video and sound are never uploaded or saved. Choose what to allow; you can change this each time.'),
+        el('div', { class: 'perms' },
+          row(cam, 'Use camera', 'For heart rate, breathing, movement and room check-ins.', 'camera'),
+          row(mic, 'Use microphone', 'For breathing by sound, distress sounds and night mode.', 'sound')),
+        hint,
         errBox,
         start,
       ),
-      resultsSections(),
-      dataPanel.root,
-      notOffered,
     );
+    sync();
+  }
+
+  // ---- home ----
+  function showHome(error?: string): void {
+    stopAll();
+    setScreen(buildHome({
+      camera: consent.state.camera, mic: consent.state.mic, error, lastSoundSummary,
+      onPick: (id) => start(id),
+      onAll: () => start('all'),
+      onPermissions: () => showConsent(),
+    }));
+  }
+  function start(v: AnyView): void {
+    if (!consent.state.started) return;
+    void (v === 'fingertip' ? beginFingertip() : beginCapture(v));
+  }
+
+  /** Stop on a hero measurement: end the capture, then show its result; other modes go back home. */
+  function finish(v: AnyView): void {
+    const rec = recorder;
+    const dur = rec ? rec.now() : 0;
+    stopAll();
+    const spec = RESULTS[v];
+    if (!rec) { showHome(); return; }
+    if (!spec) {
+      // every other mode ends on a summary with the data panel, so the session can still be downloaded or saved
+      setScreen(buildSessionSummary({ title: SUMMARY_TITLE[v], rec, durationS: dur, soundSummary: lastSoundSummary, dataRoot: dataPanel.root, onDone: () => showHome() }));
+      return;
+    }
+    setScreen(buildResult({ spec, rec, durationS: dur, dataRoot: dataPanel.root, onAgain: () => start(v), onDone: () => showHome() }));
   }
 
   function resultsSections(pose?: PoseCards, face?: FaceCard, audio?: AudioCards | null, movement?: MovementTests, tremor?: TremorTest, blink?: BlinkCard, activity?: ActivityCard, sleep?: SleepCards): HTMLElement {
     const wrap = el('div', {});
-    const r = el('section', { class: 'results', 'aria-labelledby': 'h-results' }, el('h2', { id: 'h-results' }, 'Results'), el('p', { class: 'sub' }, 'Tier 1: wellbeing trends with a signal-quality meter.'));
+    const r = el('section', { class: 'results', 'aria-labelledby': 'h-results' }, el('h2', { id: 'h-results' }, 'Core readings'), el('p', { class: 'sub' }, 'Wellbeing trends with a signal-quality meter.'));
     const grid = el('div', { class: 'grid' });
     grid.append(pose ? pose.inView : makeCard('In view', 1, 'Starts when the camera is on.').root);
     grid.append(pose ? pose.posture : makeCard('Posture', 1, 'Standing, sitting or lying. Starts when the camera is on.').root);
@@ -231,7 +240,7 @@ export function mountApp(root: HTMLElement): void {
       else grid.append(makeCard(t, 1, n).root);
     }
     r.append(grid);
-    const e = el('section', { class: 'results experimental', 'aria-labelledby': 'h-exp' }, el('h2', { id: 'h-exp' }, 'Experimental'), el('p', { class: 'sub' }, 'Tier 2: early, less reliable features. Treat as curiosity, not information.'));
+    const e = el('section', { class: 'results experimental', 'aria-labelledby': 'h-exp' }, el('h2', { id: 'h-exp' }, 'Experimental'), el('p', { class: 'sub' }, 'Early, less reliable features. Treat as curiosity, not information.'));
     const g2 = el('div', { class: 'grid' });
     for (const [t, n] of TIER2) {
       if (t === 'Heart-rate variability') g2.append(makeCard(t, 2, HRV_NOTE, HRV_OFF_TEXT).root);
@@ -275,22 +284,29 @@ export function mountApp(root: HTMLElement): void {
     wake?.stop();
     wake = null;
     setNightClass(document.documentElement, false);
-    if (recorder) void dataPanel.sessionEnded(recorder);
+    if (recorder) { void dataPanel.sessionEnded(recorder); recorder = null; }
     stopStream(stream);
     stream = null;
   }
 
-  async function beginCapture(): Promise<void> {
+  async function beginCapture(view: CaptureView): Promise<void> {
+    // devices this mode opens: what the mode wants AND what was allowed on the first screen
+    const cam = WANTS[view].cam && consent.state.camera;
+    const mic = WANTS[view].mic && consent.state.mic;
+    if (!cam && !mic) { showHome("This check needs a device that is turned off. Change permissions to use it."); return; }
+    const devices = consentFor(cam, mic);
+    const night = view === 'night';
     const g = ++gen;
-    const rec = startRecorder([...(consent.state.camera ? ['camera' as const] : []), ...(consent.state.mic ? ['microphone' as const] : [])]);
+    const rec = startRecorder([...(cam ? ['camera' as const] : []), ...(mic ? ['microphone' as const] : [])]);
     lastSoundSummary = null;
     const surface = buildCheckinSurface();
-    const pose = consent.state.camera ? buildPoseCards(qualityMeter, () => Date.now(), surface) : undefined;
-    const sound = consent.state.mic ? new SoundCheckins({ log: surface.log, refresh: surface.refresh, rec, ev: EVENT_PARAMS }) : null;
+    const pose = cam ? buildPoseCards(qualityMeter, () => Date.now(), surface) : undefined;
+    const sound = mic ? new SoundCheckins({ log: surface.log, refresh: surface.refresh, rec, ev: EVENT_PARAMS }) : null;
     soundCheckins = sound;
     const activity = pose ? buildActivityCard({ record: (row) => void rec.upsertSummary(row) }) : undefined;
     const movement = pose ? buildMovementTests({ mp: MOVEMENT_PARAMS, record: (row) => void rec.addMobilitySummary(row), heightSaving: () => dataPanel.savingEnabled() }) : undefined;
     movementTests = movement ?? null;
+    const brLine = view === 'quick' ? el('p', { class: 'secondary-line', id: 'quick-br' }, 'Breathing (camera): not yet') : null;
     if (pose) {
       const h = pose.hooks;
       const brLog = new BreathCameraLogger(rec, params.vitals.breathing.step_s);
@@ -308,6 +324,7 @@ export function mountApp(root: HTMLElement): void {
           diag.setReason('breathing (camera)', v.breathing.estimate?.reported ? 'reported' : v.breathing.status);
           diag.setReason('fall check', !st.present ? 'absent' : st.framing === 'upper_body' ? 'paused (upper body only)' : 'on');
           brLog.onView(v);
+          if (brLine) { const e = v.breathing.estimate; brLine.textContent = `Breathing (camera): ${e && e.reported ? `${e.value.toFixed(0)} breaths/min` : 'not yet'}`; }
           movement?.onView(v);
           activity?.onView(v);
         },
@@ -324,7 +341,7 @@ export function mountApp(root: HTMLElement): void {
     video.playsInline = true;
     // Hand test (W8): the hand model loads only when the test starts and is closed afterwards. End-to-end builds (vite --mode e2e)
     // replay scripted hand landmarks instead; the condition is a build-time constant, so that provider is removed from production builds.
-    const tremor = consent.state.camera
+    const tremor = cam
       ? buildTremorTest({
         onActive: (active) => { handTestHold.hold(active); if (active) movement?.reset(); },
         getDeclaredFps: () => stream?.getVideoTracks()[0]?.getSettings?.().frameRate ?? null,
@@ -343,18 +360,35 @@ export function mountApp(root: HTMLElement): void {
     torchBtn.hidden = true;
     const nextBtn = el('button', { type: 'button', class: 'btn' }, 'Try next camera');
     nextBtn.hidden = true;
-    const stopBtn = el('button', { type: 'button', class: 'btn' }, 'Stop');
-    stopBtn.addEventListener('click', () => showConsent());
+    const stopBtn = el('button', { type: 'button', class: 'btn stop', id: 'stop-btn' }, 'Stop');
+    const hasHero = view === 'quick' || view === 'sound';
+    stopBtn.addEventListener('click', () => finish(view));
+    // the one big number of the hero modes, with a progress bar toward a ~1 minute result
+    const hero: Hero | null = hasHero
+      ? buildHero({ label: view === 'quick' ? 'Heart rate (face)' : 'Breathing (sound)', unit: view === 'quick' ? 'bpm' : 'breaths/min', progressMax: 1, ids: { value: 'hero-value', guidance: 'hero-guidance', progressText: 'hero-progress' } })
+      : null;
+    const clock = new ProgressClock(HERO_SECONDS);
+    let ready = false;
+    const markProgress = (t: number, tracking: boolean): void => {
+      if (!hero) return;
+      const sec = clock.push(t, tracking);
+      hero.setProgress(sec / HERO_SECONDS, clock.done ? 'Result ready. Stop to see it, or keep going.' : `Measuring: ${Math.floor(sec)} / ${HERO_SECONDS} s`);
+      if (clock.done && !ready) { ready = true; stopBtn.textContent = 'See result'; stopBtn.classList.add('primary'); }
+    };
+    hero?.setProgress(0, `Measuring: 0 / ${HERO_SECONDS} s`);
+    hero?.setGuidance(view === 'quick' ? faceGuidanceText('loading', true, null) : breathSoundGuidance('idle'));
+    let faceLoadState: FaceLoadState = 'loading';
     const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
     const controls = el('div', { class: 'controls' });
-    if (consent.state.camera) controls.append(el('label', {}, 'Camera', camSel));
-    if (consent.state.camera && coarse) controls.append(el('label', {}, 'Facing', facingSel));
-    if (consent.state.mic) controls.append(el('label', {}, 'Microphone', micSel));
-    controls.append(el('div', { class: 'btnrow' }, torchBtn, nextBtn, stopBtn));
+    if (cam) controls.append(el('label', {}, 'Camera', camSel));
+    if (cam && coarse) controls.append(el('label', {}, 'Facing', facingSel));
+    if (mic) controls.append(el('label', {}, 'Microphone', micSel));
+    controls.append(el('div', { class: 'btnrow' }, torchBtn, nextBtn));
+    const faceHeroOn = view === 'quick';
 
-    const live = el('section', { class: 'panel live' }, el('h2', {}, 'Live'), status, warn);
-    const face = consent.state.camera ? buildFaceCard(qualityMeter) : undefined;
+    const live = el('section', { class: 'panel live' }, el('h2', {}, view === 'night' ? 'Listening' : 'Live'));
+    const face = cam ? buildFaceCard(qualityMeter) : undefined;
     if (face) {
       const h = face.hooks;
       face.hooks = {
@@ -365,22 +399,27 @@ export function mountApp(root: HTMLElement): void {
         },
         onUpdate(u) {
           h.onUpdate(u);
+          if (hero && faceHeroOn) {
+            hero.setValue(u.reported && u.bpm !== null ? u.bpm.toFixed(0) : null); // rounding happens here, not in the core
+            hero.setQuality(u.snr !== null ? u.quality : null);
+            hero.setGuidance(faceGuidanceText(faceLoadState, true, u.reason));
+            markProgress(u.t, u.reason !== 'no_face' && u.reason !== 'too_small');
+          }
           diag.setReason('heart rate (face)', u.reason);
           rec.addEstimate({ metric: 'hr_face', value: u.bpm, quality: u.quality, reported: u.reported && u.bpm !== null, reason: u.reason, span_s: u.span_s });
         },
       };
     }
-    const blink = consent.state.camera
+    const blink = cam
       ? buildBlinkCard({ meter: qualityMeter, record: (row) => void rec.upsertSummary(row), getDeclaredFps: () => stream?.getVideoTracks()[0]?.getSettings?.().frameRate ?? null })
       : undefined;
     if (face && blink) {
       const h = face.hooks;
       face.hooks = { ...h, onLandmarks: (f) => blink.onFrame(f) };
     }
-    const audio = consent.state.mic ? buildAudioCards(qualityMeter) : null;
+    const audio = mic ? buildAudioCards(qualityMeter) : null;
     const sleep = audio ? buildSleepCards() : undefined;
-    nightRun = night && consent.state.mic; // never without a microphone
-    const nightPanel: NightPanel | null = nightRun ? buildNightPanel(document.documentElement) : null;
+    const nightPanel: NightPanel | null = night && mic ? buildNightPanel(document.documentElement) : null; // never without a microphone
     if (audio && sleep) {
       const baseReset = audio.reset;
       audio.reset = () => { baseReset(); sleep.reset(); };
@@ -390,6 +429,12 @@ export function mountApp(root: HTMLElement): void {
         ...h,
         onBreath(u) {
           h.onBreath(u);
+          if (hero && view === 'sound') {
+            hero.setValue(u.reported && u.bpm !== null ? u.bpm.toFixed(0) : null);
+            hero.setQuality(soundHeroQuality(u));
+            hero.setGuidance(breathSoundGuidance(u.reason));
+            markProgress(u.t, u.reason === 'ok' || u.reason === 'settling' || u.reason === 'low_signal');
+          }
           rec.addEstimate({ metric: 'br_sound', value: u.bpm, quality: u.quality, reported: u.reported && u.bpm !== null, reason: u.reason, span_s: u.span_s });
         },
         onCough(r) {
@@ -424,15 +469,59 @@ export function mountApp(root: HTMLElement): void {
       };
     }
     audioCards = audio;
-    if (nightPanel) {
-      setNightClass(document.documentElement, true);
-      live.append(nightPanel.root);
+    if (nightPanel) setNightClass(document.documentElement, true);
+    if (hero && view === 'sound') hero.setQuality(null);
+    // quiet face-area outline on the preview in the quick check (the checkbox lives in the face card's details)
+    if (face && view === 'quick') {
+      const o = face.root.querySelector<HTMLInputElement>('#face-outline-toggle');
+      if (o) { o.checked = true; o.dispatchEvent(new Event('change')); }
     }
-    if (pose || audio) live.append(surface.banner);
-    if (!pose && audio) live.append(el('article', { class: 'card', id: 'sound-checkins', 'aria-labelledby': 'h-sound-checkins' }, el('div', { class: 'card-head' }, el('h3', { id: 'h-sound-checkins' }, 'Check-in suggestions'), el('span', { class: 'tag exp' }, 'Experimental')), surface.empty, surface.list, el('p', { class: 'note' }, 'Suggests a check-in; it does not call anyone, send anything or make a sound.')));
-    if (consent.state.camera) live.append(el('div', { class: 'preview roi-host' }, video, face!.overlay));
-    live.append(controls);
-    main.replaceChildren(live, resultsSections(pose, face, audio, movement, tremor, blink, activity, sleep), dataPanel.root, notOffered);
+    // face heart rate only runs where it is wanted: the quick check and the full list
+    if (face && view !== 'quick' && view !== 'all') {
+      const o = face.root.querySelector<HTMLInputElement>('#face-active-toggle');
+      if (o) { o.checked = false; o.dispatchEvent(new Event('change')); }
+    }
+
+    const preview = cam ? el('div', { class: 'preview roi-host' }, video, face!.overlay) : null;
+    const warnBox = el('div', { class: 'warnbox' }, warn, nextBtn);
+    const sheet = el('details', { class: 'sheet', id: 'cam-sheet' }, el('summary', { class: 'btn ghost' }, icon('camera', 'icon sm'), cam && mic ? 'Camera & mic' : cam ? 'Camera' : 'Microphone'), el('div', { class: 'sheet-body' }, status, controls));
+    const actions = el('div', { class: 'btnrow actions' }, stopBtn, sheet);
+    const heading = (title: string, exp = false): HTMLElement => el('div', { class: 'measure-head' }, el('h2', {}, title), exp ? el('span', { class: 'tag exp' }, 'Experimental') : null);
+    const more = (title: string, ...nodes: HTMLElement[]): HTMLElement => el('details', { class: 'more' }, el('summary', {}, title), el('div', { class: 'grid' }, ...nodes));
+    const stage = (...readout: HTMLElement[]): HTMLElement => el('div', { class: 'measure-grid' }, el('div', { class: 'stage' }, ...(preview ? [preview] : []), warnBox), el('div', { class: 'readout' }, ...readout));
+    const banner = pose || audio ? surface.banner : null;
+    const soundCard = !pose && audio ? el('article', { class: 'card', id: 'sound-checkins', 'aria-labelledby': 'h-sound-checkins' }, el('div', { class: 'card-head' }, el('h3', { id: 'h-sound-checkins' }, 'Check-in suggestions'), el('span', { class: 'tag exp' }, 'Experimental')), surface.empty, surface.list, el('p', { class: 'note' }, 'Suggests a check-in; it does not call anyone, send anything or make a sound.')) : null;
+    const hint = (t: string): HTMLElement => el('p', { class: 'instructions' }, t);
+    const cards = () => resultsSections(pose, face, audio, movement, tremor, blink, activity, sleep);
+    const wrapSection = (...n: (Node | null)[]): HTMLElement => el('section', { class: 'measure', 'aria-label': 'Measurement' }, ...n);
+    switch (view) {
+      case 'quick':
+        setScreen(...[banner, wrapSection(heading('Quick check'), hint('Sit at your desk, face the camera in even light and hold still for about a minute.'),
+          stage(hero!.root), actions, more('More about this reading', face!.root, pose!.breathing))]);
+        hero!.secondary.append(brLine!);
+        break;
+      case 'sound':
+        setScreen(...[banner, wrapSection(heading('Breathing by sound'), hint('Hold the phone 10–20 cm from your nose and mouth, breathe normally and stay quiet.'),
+          stage(hero!.root), actions, more('Sound level and cough sounds', audio!.breathing, audio!.cough), soundCard)]);
+        break;
+      case 'movement':
+        setScreen(...[banner, wrapSection(heading('Movement tests', true), stage(movement!.root), actions, more('In view and posture', pose!.inView, pose!.posture)), dataPanel.root]);
+        break;
+      case 'hand':
+        setScreen(...[banner, wrapSection(heading('Hand steadiness', true), stage(tremor!.root), actions), dataPanel.root]);
+        break;
+      case 'room': {
+        const grid2 = el('div', { class: 'grid' }, pose!.inView, pose!.posture, pose!.checkins, activity!.root, ...(audio ? [audio.cough] : []));
+        setScreen(...[banner, wrapSection(heading('Room check-ins'), hint('Place the camera so your whole body can be seen. It suggests a check-in; it does not call anyone.'), stage(), actions, grid2), dataPanel.root]);
+        break;
+      }
+      case 'night':
+        setScreen(...[banner, el('section', { class: 'measure night-live' }, live, actions), cards(), dataPanel.root]);
+        if (nightPanel) live.append(nightPanel.root);
+        break;
+      default:
+        setScreen(...[banner, wrapSection(heading('All readings'), stage(), actions), soundCard, cards(), dataPanel.root]);
+    }
 
     let torchOn = false;
     const openWith = async (c: CaptureChoice): Promise<boolean> => {
@@ -447,11 +536,11 @@ export function mountApp(root: HTMLElement): void {
       torchBtn.setAttribute('aria-pressed', 'false');
       let opened: MediaStream;
       try {
-        const r = await openStreamWithFallback(consent, navigator.mediaDevices, c, (keys) => keys.forEach((k) => safeRemove(k)));
+        const r = await openStreamWithFallback(devices, navigator.mediaDevices, c, (keys) => keys.forEach((k) => safeRemove(k)));
         opened = r.stream;
         c = r.choice;
       } catch (err) {
-        if (g === gen) showConsent(describeMediaError(err));
+        if (g === gen) showHome(describeMediaError(err));
         return false;
       }
       if (g !== gen) {
@@ -548,7 +637,7 @@ export function mountApp(root: HTMLElement): void {
 
     if (!(await openWith(choice))) return;
     if (g !== gen) return;
-    if (!consent.state.camera) return;
+    if (!cam) return;
 
     // Face heart rate: FaceLandmarker on every frame, but only while its card is active (front camera is the default).
     if (g !== gen) return;
@@ -560,10 +649,12 @@ export function mountApp(root: HTMLElement): void {
     // End-to-end builds only (vite --mode e2e): replay scripted eye landmarks when the test page supplies them, else the real model.
     const loadFace = import.meta.env.VITE_E2E === '1' ? async () => (await import('../e2e/scriptedFace')).createScriptedFace(createFaceLandmarker) : createFaceLandmarker;
     const faceLoad = fsession.load(tracked('face', loadFace), video).then(
-      () => { if (!fsession.isEnded) { face!.setLoadState('ready'); blink?.setLoadState('ready'); } },
+      () => { if (!fsession.isEnded) { faceLoadState = 'ready'; face!.setLoadState('ready'); blink?.setLoadState('ready'); if (hero && faceHeroOn) hero.setGuidance(faceGuidanceText('ready', true, null)); } },
       (err) => {
         if (fsession.isEnded) return;
         const m = err instanceof Error ? err.message : String(err);
+        faceLoadState = 'failed';
+        if (hero && faceHeroOn) hero.setGuidance(faceGuidanceText('failed', true, null, m));
         face!.setLoadState('failed', m);
         blink?.setLoadState('failed', m);
       },
@@ -616,7 +707,7 @@ export function mountApp(root: HTMLElement): void {
   async function beginFingertip(): Promise<void> {
     const g = ++gen;
     const rec = startRecorder(['fingertip']);
-    const view = buildFingertipView(qualityMeter);
+    const view = buildFingertipView();
     const vh = view.hooks;
     const hrvRec = new HrvRecorder(rec, HRV_PARAMS.min_duration_s);
     view.hooks = {
@@ -627,20 +718,21 @@ export function mountApp(root: HTMLElement): void {
       },
       onUpdate(u, m, settleLeft) {
         vh.onUpdate(u, m, settleLeft);
+        if (m.done && stopBtn.textContent === 'Stop') { stopBtn.textContent = 'See result'; stopBtn.classList.add('primary'); }
         rec.addEstimate({ metric: 'hr_fingertip', value: u.bpm, quality: u.quality, reported: u.reported && u.bpm !== null, reason: u.reason, span_s: u.span_s });
       },
     };
-    const stopBtn = el('button', { type: 'button', class: 'btn', id: 'fp-stop' }, 'Stop');
-    stopBtn.addEventListener('click', () => showConsent());
-    view.root.append(el('div', { class: 'btnrow' }, stopBtn));
-    main.replaceChildren(view.root, view.hrvRoot, dataPanel.root, notOffered);
+    const stopBtn = el('button', { type: 'button', class: 'btn stop', id: 'fp-stop' }, 'Stop');
+    stopBtn.addEventListener('click', () => finish('fingertip'));
+    view.actions.append(stopBtn);
+    setScreen(view.root, view.hrvRoot);
     let opened: MediaStream;
     try {
       // Prefer the back camera (a stale remembered deviceId from the standard mode is ignored here).
-      const r = await openStreamWithFallback(consent, navigator.mediaDevices, { facing: 'environment' });
+      const r = await openStreamWithFallback(consentFor(true, false), navigator.mediaDevices, { facing: 'environment' });
       opened = r.stream;
     } catch (err) {
-      if (g === gen) showConsent(describeMediaError(err));
+      if (g === gen) showHome(describeMediaError(err));
       return;
     }
     if (g !== gen) {
@@ -650,7 +742,7 @@ export function mountApp(root: HTMLElement): void {
     stream = opened;
     const vtrack = stream.getVideoTracks()[0];
     if (!vtrack) {
-      showConsent('No camera track was available.');
+      showHome('No camera track was available.');
       return;
     }
     let torch = false;

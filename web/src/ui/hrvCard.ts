@@ -64,7 +64,7 @@ export function buildHrvCard(minDurationS: number): HrvCard {
     'section',
     { class: 'results experimental', 'aria-labelledby': 'h-fp-exp' },
     el('h2', { id: 'h-fp-exp' }, 'Experimental'),
-    el('p', { class: 'sub' }, 'Tier 2: early, less reliable features. Treat as curiosity, not information.'),
+    el('p', { class: 'sub' }, 'Early, less reliable features. Treat as curiosity, not information.'),
     el('div', { class: 'grid' }, card),
   );
   return {
