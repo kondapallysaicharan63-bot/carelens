@@ -98,7 +98,7 @@ export function runPoseFixture(input: any, params: PoseChainParams, withTracker:
   const cfg = input.config ?? {};
   const gaps = new Map<number, number>((input.gaps ?? []).map((g: [number, number]) => [g[0], g[1]]));
   const pipe = new PosePipeline(params, { tracker: withTracker, inactivitySeconds: cfg.inactivity_seconds });
-  const events: any[] = [], features: any[] = [], postures: any[] = [], presence: any[] = [];
+  const events: any[] = [], features: any[] = [], postures: any[] = [], presence: any[] = [], framings: any[] = [];
   let lastSec: number | null = null;
   (input.landmarks as (number[][] | null)[]).forEach((frame, i) => {
     const t: number = input.t ? input.t[i] : i / fps;
@@ -108,6 +108,7 @@ export function runPoseFixture(input: any, params: PoseChainParams, withTracker:
       const st = held ? 'held' : s.present ? 'present' : 'absent';
       if (!presence.length || presence[presence.length - 1].state !== st) presence.push({ t: round(t, 3), state: st });
       if (!postures.length || postures[postures.length - 1].posture !== s.posture) postures.push({ t: round(t, 3), posture: s.posture });
+      if (!framings.length || framings[framings.length - 1].framing !== s.framing) framings.push({ t: round(t, 3), framing: s.framing });
     }
     if (lastSec !== Math.floor(t)) {
       lastSec = Math.floor(t);
@@ -115,9 +116,10 @@ export function runPoseFixture(input: any, params: PoseChainParams, withTracker:
     }
     for (const e of evs) events.push({ kind: e.kind, t_onset: e.tOnset, t_confirmed: e.tConfirmed, trigger: e.details.trigger ?? null });
   });
-  return withTracker
-    ? { events, features_1hz: features, posture_runs: postures, presence_runs: presence }
-    : { events, features_1hz: features };
+  if (!withTracker) return { events, features_1hz: features };
+  const out: any = { events, features_1hz: features, posture_runs: postures, presence_runs: presence };
+  if (input.report_framing) out.framing_runs = framings; // W12 desk-framing fixtures
+  return out;
 }
 
 /** Replays `activity` fixtures (carelens.fixtures.run_activity): the pose chain (tracker, held frames, gaps) feeding the activity

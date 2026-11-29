@@ -3,7 +3,7 @@
 // no targets, no interpretation. Nothing is stored beyond the session summary the export offers. Not a medical device.
 import params from '../../../shared/params.json';
 import type { PoseView } from '../capture/poseSession';
-import { ActivitySummary, ActivityTimeline, POSTURES, naiveWallMs, type ActivitySummaryResult } from '../core/events';
+import { ActivitySummary, ActivityTimeline, POSTURES as BASE_POSTURES, OPTIONAL_POSTURES, naiveWallMs, type ActivitySummaryResult } from '../core/events';
 import { activitySummaryRow } from '../export/wellbeing';
 import type { MobilitySummaryFields } from '../export/mobility';
 import { el } from './dom';
@@ -11,7 +11,8 @@ import { el } from './dom';
 export const ACTIVITY_NOTE = 'Experimental. Active means moving while in view; still means in view without moving much. Compare with your own earlier days.';
 export const ACTIVITY_PARAMS = { still: params.common.still_motion_bodysizes_s, maxStep: params.events.timeline.max_step_s, minReport: params.activity.min_report_s };
 
-export const POSTURE_LABEL: Record<string, string> = { sitting: 'Sitting', standing: 'Standing', walking: 'Walking', lying: 'Lying', absent: 'Away' };
+export const POSTURE_LABEL: Record<string, string> = { sitting: 'Sitting', standing: 'Standing', walking: 'Walking', lying: 'Lying', absent: 'Away', unknown: 'Upper body only' };
+const POSTURES = [...BASE_POSTURES, ...OPTIONAL_POSTURES];
 
 const fmtMin = (s: number): string => (s / 60).toFixed(1);
 

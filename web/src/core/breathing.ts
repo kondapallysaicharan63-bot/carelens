@@ -18,6 +18,10 @@ export interface RoiParams {
   min_landmark_visibility: number; min_box_px: number;
   chest_half_width_shoulder_frac: number; chest_half_width_torso_frac: number;
   chest_center_along_torso_frac: number; chest_half_height_torso_frac: number;
+  /** desk framing: torso length in shoulder widths when the hips are out of view */
+  virtual_torso_shoulder_frac: number;
+  /** desk framing: box centre along that virtual torso (higher, so the box spans the shoulder line and upper chest) */
+  virtual_center_along_torso_frac: number;
 }
 export interface VitalsParams { signal: VitalsSignalParams; breathing: BreathingParams; roi: RoiParams }
 export interface CommonParams { still_motion_bodysizes_s: number; min_quality: number }
@@ -130,18 +134,36 @@ const L_SHOULDER = 11, R_SHOULDER = 12, L_HIP = 23, R_HIP = 24;
 
 /** Upper-torso box between shoulders and hips (carelens.vitals.chest_roi). `lm` is [x, y, vis] per landmark with x, y in
  *  frame-height units (x already multiplied by the aspect, as in BodyState.landmarks); the box is in pixels of a frame
- *  frameW x frameH. */
+ *  frameW x frameH. Desk framing (W12): with the hips out of view (either below min_landmark_visibility) and both shoulders
+ *  visible, the hip midpoint is placed virtual_torso_shoulder_frac shoulder widths below the shoulder midpoint, perpendicular
+ *  to the shoulder line; the box is centred virtual_center_along_torso_frac along it and clipped to the frame. */
 export function chestRoi(lm: ArrayLike<ArrayLike<number>>, frameH: number, frameW: number, r: RoiParams): Box | null {
-  const vis = (lm[L_SHOULDER]![2]! + lm[R_SHOULDER]![2]! + lm[L_HIP]![2]! + lm[R_HIP]![2]!) / 4;
-  if (vis < r.min_landmark_visibility) return null;
+  const v = (k: number): number => lm[k]![2]!;
+  const thr = r.min_landmark_visibility;
+  const hipsOk = v(L_HIP) >= thr && v(R_HIP) >= thr;
+  const shouldersOk = v(L_SHOULDER) >= thr && v(R_SHOULDER) >= thr;
+  const coreOk = (v(L_SHOULDER) + v(R_SHOULDER) + v(L_HIP) + v(R_HIP)) / 4 >= thr;
+  if (!(coreOk || shouldersOk)) return null;
   const px = (k: number): [number, number] => [lm[k]![0]! * frameH, lm[k]![1]! * frameH];
-  const [lsx, lsy] = px(L_SHOULDER), [rsx, rsy] = px(R_SHOULDER), [lhx, lhy] = px(L_HIP), [rhx, rhy] = px(R_HIP);
-  const sh = [(lsx + rsx) / 2, (lsy + rsy) / 2], hip = [(lhx + rhx) / 2, (lhy + rhy) / 2];
+  const [lsx, lsy] = px(L_SHOULDER), [rsx, rsy] = px(R_SHOULDER);
+  const sh = [(lsx + rsx) / 2, (lsy + rsy) / 2];
   const sw = Math.hypot(lsx - rsx, lsy - rsy);
+  let hip: number[];
+  const virtual = !((hipsOk && coreOk) || !shouldersOk);
+  if (!virtual) {
+    const [lhx, lhy] = px(L_HIP), [rhx, rhy] = px(R_HIP);
+    hip = [(lhx + rhx) / 2, (lhy + rhy) / 2];
+  } else {
+    const dx = lsx - rsx, dy = lsy - rsy;
+    let ux = -dy / (sw + 1e-9), uy = dx / (sw + 1e-9); // perpendicular to the shoulder line
+    if (uy < 0) { ux = -ux; uy = -uy; } // pointing down the image
+    hip = [sh[0]! + ux * r.virtual_torso_shoulder_frac * sw, sh[1]! + uy * r.virtual_torso_shoulder_frac * sw];
+  }
   const torso = Math.hypot(hip[0]! - sh[0]!, hip[1]! - sh[1]!);
   const halfW = Math.max(sw * r.chest_half_width_shoulder_frac, torso * r.chest_half_width_torso_frac);
-  const cx = sh[0]! + r.chest_center_along_torso_frac * (hip[0]! - sh[0]!);
-  const cy = sh[1]! + r.chest_center_along_torso_frac * (hip[1]! - sh[1]!);
+  const along = virtual ? r.virtual_center_along_torso_frac : r.chest_center_along_torso_frac;
+  const cx = sh[0]! + along * (hip[0]! - sh[0]!);
+  const cy = sh[1]! + along * (hip[1]! - sh[1]!);
   const hh = r.chest_half_height_torso_frac * torso;
   return clipBox(cx - halfW, cy - hh, cx + halfW, cy + hh, frameW, frameH, r.min_box_px);
 }

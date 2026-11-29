@@ -7,7 +7,7 @@ import params from '../../../shared/params.json';
 import { BreathingChannel, type BreathingEstimate } from '../core/breathing';
 import type { ChestImageSource } from '../core/chestShift';
 import type { PoseEvent } from '../core/events';
-import type { BodyState } from '../core/features';
+import type { BodyState, Landmarks } from '../core/features';
 import { PosePipeline, type PoseChainParams } from '../core/pipeline';
 import { PoseScheduler } from '../core/scheduler';
 import { FrameClock } from './ppgSampler';
@@ -28,6 +28,8 @@ export interface PoseHooks {
   onEvent(e: PoseEvent): void;
   /** processing errors are being retried (true) / have cleared (false) */
   onError?(failing: boolean): void;
+  /** every pose inference (Details panel): model time, the raw landmarks (null = no person) and the resulting state */
+  onDetect?(d: { ms: number; lm: Landmarks | null; state: BodyState }): void;
 }
 
 /** consecutive frame errors before the landmarker is re-created */
@@ -165,6 +167,7 @@ export class PoseSession {
     if (t === null || !this.scheduler.shouldRunPose(now)) return false; // pose did not run: neither success nor failure
     const t0 = this.nowMs();
     const lm = this.handle!.detect(video, now);
+    const inferMs = this.nowMs() - t0;
     let gap = this.scheduler.gapBefore(t);
     if (this.forceGap) {
       this.forceGap = false;
@@ -180,6 +183,7 @@ export class PoseSession {
     else if (r.due) this.lastEstimate = null; // the attempt failed: do not keep showing an old reading
     else if (this.lastEstimate && t - this.lastEstimateT > this.breathing.estimator.maxAgeS) this.lastEstimate = null;
     this.scheduler.reportDuration(this.nowMs() - t0);
+    this.hooks.onDetect?.({ ms: inferMs, lm, state: step.state });
     this.hooks.onView({ t, state: step.state, held: step.held, breathing: { status: this.breathing.status, estimate: this.lastEstimate } });
     for (const e of step.events) this.hooks.onEvent(e);
     return true;

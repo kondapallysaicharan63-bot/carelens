@@ -82,19 +82,22 @@ class FallDetector:
         """held=True: `s` is a carried-forward state (pose dropout bridged by the tracker).
         It is not a measurement, so it never enters the drop history or triggers a drop;
         its carried motion still feeds the stillness timer."""
-        if s.present and not held:
+        # Upper-body framing (desk): torso angle and hip height are unknown, so the frame is not a measurement for the
+        # drop test (like a held frame); the fall check is paused until the whole body is in view again.
+        measured = s.present and not held and s.framing != "upper_body"
+        if measured:
             self._hist.append((s.t, s.torso_angle, s.hip_y, s.extent))
         while self._hist and self._hist[0][0] < s.t - self.drop_window_s:
             self._hist.popleft()
 
-        if (s.present and not held and s.torso_angle < self.upright_deg
+        if (measured and s.torso_angle < self.upright_deg
                 and s.posture in ("standing", "walking")):
             if self._pending is not None:
                 self._pending = None   # recovered
             self._armed = True
 
         if self._pending is None:
-            if self._armed and s.present and not held:
+            if self._armed and measured:
                 info = self._sudden_drop(s)
                 if info:
                     self._pending = {"t_onset": s.t, "still_start": s.t, "info": info,
@@ -124,6 +127,11 @@ class FallDetector:
         return None
 
 
+def _where(s: BodyState) -> str:
+    """'present (sitting)', or 'in view' when only the upper body is seen (posture unknown)."""
+    return "in view" if s.posture == "unknown" else f"present ({s.posture})"
+
+
 class InactivityDetector:
     """No meaningful movement for `seconds` while the person is present."""
 
@@ -149,7 +157,7 @@ class InactivityDetector:
             self._fired = True
             return Event(kind="inactivity", t_onset=round(self._start, 2), t_confirmed=round(s.t, 2),
                          message=f"No meaningful movement for {self.seconds/60:.1f} min while "
-                                 f"present ({s.posture}). Check-in suggested.",
+                                 f"{_where(s)}. Check-in suggested.",
                          details={"posture": s.posture})
         return None
 
@@ -158,6 +166,8 @@ class ActivityTimeline:
     """Seconds spent in each posture, bucketed by wall-clock hour."""
 
     POSTURES = ("sitting", "standing", "walking", "lying", "absent")
+    # "unknown" = present with only the upper body in view (posture not seen); listed only for hours that have some
+    OPTIONAL = ("unknown",)
 
     def __init__(self, start_time: datetime):
         self.start_time = start_time
@@ -172,7 +182,8 @@ class ActivityTimeline:
         self._last_t = s.t
 
     def to_dict(self):
-        return {h: {p: round(v.get(p, 0.0), 1) for p in self.POSTURES}
+        return {h: {**{p: round(v.get(p, 0.0), 1) for p in self.POSTURES},
+                    **{p: round(v[p], 1) for p in self.OPTIONAL if v.get(p, 0.0) > 0}}
                 for h, v in sorted(self.buckets.items())}
 
 

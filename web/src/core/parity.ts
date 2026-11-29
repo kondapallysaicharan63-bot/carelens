@@ -76,6 +76,9 @@ export const IMPLEMENTATIONS: Record<string, Implementation> = {
   track_fast_fall_5fps: poseChain,
   posture_sequence: poseChain,
   fall_camera_gap: poseChain,
+  desk_upper_body_still: poseChain,
+  desk_lean_forward: poseChain,
+  desk_then_step_back: poseChain,
   ppg_clean_60bpm: ppgContact,
   ppg_clean_90bpm: ppgContact,
   ppg_clean_150bpm: ppgContact,
@@ -164,6 +167,7 @@ export const IMPLEMENTATIONS: Record<string, Implementation> = {
   blink_low_fps: blink,
   activity_session: activity,
   activity_gap_dropout: activity,
+  activity_desk: activity,
 };
 
 const TOL_KEYS: Record<string, [string, number]> = {

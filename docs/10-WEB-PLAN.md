@@ -136,6 +136,19 @@ Each task is: Python reference → fixtures → TS port → parity + unit tests 
   distress sounds (screaming, crying) already give a voice-based check-in. Revisit only with a
   recogniser that runs under the current CSP.
 
+**W12 real-camera fix (2026-11-29).** First test with a real webcam at a desk (head, shoulders, upper chest) showed "In view:
+no" and face heart rate "Move closer". Causes: (1) presence required shoulders AND hips visible, and at a desk MediaPipe
+reports the hips outside the frame with low visibility; (2) the face-ROI pixel count was taken on a 160 px wide copy of the
+whole frame, so a typical desk face (~20 % of the width) had ~160 ROI px, below `min_roi_px` (300). Fixes: presence = nose or
+both shoulders, with a `framing` state (`full_body` needs hips and knees; `upper_body` otherwise). Posture and the fall check
+need `full_body` and say so in the UI ("step back so your whole body is in view"; fall check "paused"); inactivity and camera
+breathing work on the upper body (the chest box uses a virtual torso below the shoulders,
+`vitals.roi.virtual_torso_*`). The face ROI is sampled from a crop around the face (<= 128 px) and its pixel count is scaled
+to a frame `rppg.roi_ref_width_px` (440) wide before the gate, so the gate depends on how much of the frame the face fills
+(cut-off ~10 % of the width), not on resolution. A "Details" panel (header toggle) shows models, delegate, inference time,
+distinct fps, the last pose/face detection and every card's reason code, with "Copy details". Desk fixtures:
+`desk_*`, `activity_desk`; face geometry tests use MediaPipe's canonical face mesh (Apache-2.0).
+
 **Not offered, explained in the UI:** SpO₂, blood pressure, glucose, temperature, any disease
 or diagnosis, emotion/mental-health scores, stroke/asymmetry screening, age or identity.
 

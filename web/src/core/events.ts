@@ -66,16 +66,19 @@ export class FallDetector {
    *  never enters the drop history or triggers a drop; its carried motion still feeds the stillness timer. */
   update(s: BodyState, held = false): PoseEvent | null {
     const p = this.p;
-    if (s.present && !held) this.hist.push([s.t, s.torsoAngle, s.hipY, s.extent]);
+    // upper-body framing (desk): torso angle and hip height are unknown, so the frame is not a measurement for the drop test
+    // (like a held frame); the fall check is paused until the whole body is in view again
+    const measured = s.present && !held && s.framing !== 'upper_body';
+    if (measured) this.hist.push([s.t, s.torsoAngle, s.hipY, s.extent]);
     while (this.hist.length && this.hist[0]![0] < s.t - p.drop_window_s) this.hist.shift();
 
-    if (s.present && !held && s.torsoAngle < p.upright_deg && (s.posture === 'standing' || s.posture === 'walking')) {
+    if (measured && s.torsoAngle < p.upright_deg && (s.posture === 'standing' || s.posture === 'walking')) {
       if (this.pending !== null) this.pending = null; // recovered
       this.armed = true;
     }
 
     if (this.pending === null) {
-      if (this.armed && s.present && !held) {
+      if (this.armed && measured) {
         const info = this.suddenDrop(s);
         if (info) {
           this.pending = { tOnset: s.t, stillStart: s.t, info, gap: 0, gapTotal: 0, lastT: s.t, postGap: false };
@@ -122,7 +125,7 @@ export class InactivityDetector {
       this.fired = true;
       return {
         kind: 'inactivity', tOnset: round(this.start, 2), tConfirmed: round(s.t, 2),
-        message: `No meaningful movement for ${(this.seconds / 60).toFixed(1)} min while present (${s.posture}). Check-in suggested.`,
+        message: `No meaningful movement for ${(this.seconds / 60).toFixed(1)} min while ${s.posture === 'unknown' ? 'in view' : `present (${s.posture})`}. Check-in suggested.`,
         details: { posture: s.posture },
       };
     }
@@ -133,6 +136,8 @@ export class InactivityDetector {
 // ------------------------------------------------------------------ activity (W9, Experimental)
 
 export const POSTURES = ['sitting', 'standing', 'walking', 'lying', 'absent'] as const;
+/** present with only the upper body in view (posture not seen): listed only for hours that have some (carelens ActivityTimeline.OPTIONAL) */
+export const OPTIONAL_POSTURES = ['unknown'] as const;
 
 const p2 = (n: number): string => String(n).padStart(2, '0');
 
@@ -167,6 +172,7 @@ export class ActivityTimeline {
     for (const h of [...this.buckets.keys()].sort()) {
       const v = this.buckets.get(h)!;
       out[h] = Object.fromEntries(POSTURES.map((p) => [p, round(v[p] ?? 0, 1)]));
+      for (const p of OPTIONAL_POSTURES) if ((v[p] ?? 0) > 0) out[h]![p] = round(v[p]!, 1);
     }
     return out;
   }
@@ -176,8 +182,9 @@ export class ActivityTimeline {
 
   /** seconds per posture over the whole session */
   totals(): Record<string, number> {
-    const out: Record<string, number> = Object.fromEntries(POSTURES.map((p) => [p, 0]));
-    for (const v of this.buckets.values()) for (const p of POSTURES) out[p]! += v[p] ?? 0;
+    const all = [...POSTURES, ...OPTIONAL_POSTURES];
+    const out: Record<string, number> = Object.fromEntries(all.map((p) => [p, 0]));
+    for (const v of this.buckets.values()) for (const p of all) out[p]! += v[p] ?? 0;
     return out;
   }
 }

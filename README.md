@@ -75,6 +75,7 @@ server only, for Vite's HMR). A test checks the built `index.html` for the CSP a
 | MediaPipe Tasks Audio `@mediapipe/tasks-audio` 1.2.3 (+ wasm) | sound events (later) | Apache-2.0 |
 | `pose_landmarker_lite.task`, `face_landmarker.task`, `hand_landmarker.task` | MediaPipe model bundles | Apache-2.0 |
 | `yamnet.tflite` (audio_classifier/yamnet/float32/1) | sound-event classifier | Apache-2.0 |
+| `web/test/data/canonical_face_model.json` (vertices of MediaPipe's `canonical_face_model.obj`) | test geometry only (an average synthetic face, not a person) | Apache-2.0 |
 | Vite 7 / Vitest 5 | build / unit tests | MIT |
 | TypeScript 7, `@types/node` | typecheck | Apache-2.0 / MIT |
 | `@vitejs/plugin-basic-ssl` | local HTTPS dev | MIT |

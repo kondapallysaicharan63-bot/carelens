@@ -83,16 +83,37 @@ def face_roi(lm: np.ndarray, frame_h: int, frame_w: int):
 
 
 def chest_roi(lm: np.ndarray, frame_h: int, frame_w: int):
-    """Upper torso box between shoulders and hips."""
-    if lm[[P.L_SHOULDER, P.R_SHOULDER, P.L_HIP, P.R_HIP], 2].mean() < _ROI.min_landmark_visibility:
+    """Upper torso box between shoulders and hips.
+
+    Desk framing (W12): when the hips are out of view (either hip below ``min_landmark_visibility``) but both
+    shoulders are visible, the hip midpoint is placed ``virtual_torso_shoulder_frac`` shoulder widths below the
+    shoulder midpoint, perpendicular to the shoulder line; the box is centred ``virtual_center_along_torso_frac``
+    along that torso (so it spans the shoulder line and the upper chest, which is what a desk camera sees) and
+    clipped to the frame. The original
+    rule (mean of shoulders + hips) still applies when neither of the two cases holds."""
+    v = lm[:, 2]
+    thr = _ROI.min_landmark_visibility
+    hips_ok = v[P.L_HIP] >= thr and v[P.R_HIP] >= thr
+    shoulders_ok = v[P.L_SHOULDER] >= thr and v[P.R_SHOULDER] >= thr
+    core_ok = lm[[P.L_SHOULDER, P.R_SHOULDER, P.L_HIP, P.R_HIP], 2].mean() >= thr
+    if not (core_ok or shoulders_ok):
         return None
     px = lm[:, :2] * frame_h
     sh = (px[P.L_SHOULDER] + px[P.R_SHOULDER]) / 2
-    hip = (px[P.L_HIP] + px[P.R_HIP]) / 2
     sw = np.linalg.norm(px[P.L_SHOULDER] - px[P.R_SHOULDER])
+    if (hips_ok and core_ok) or not shoulders_ok:
+        hip = (px[P.L_HIP] + px[P.R_HIP]) / 2
+    else:
+        d = px[P.L_SHOULDER] - px[P.R_SHOULDER]
+        down = np.array([-d[1], d[0]]) / (sw + 1e-9)   # perpendicular to the shoulder line
+        if down[1] < 0:
+            down = -down                                # pointing down the image
+        hip = sh + down * _ROI.virtual_torso_shoulder_frac * sw
+    virtual = not ((hips_ok and core_ok) or not shoulders_ok)
     torso = np.linalg.norm(hip - sh)
     half_w = max(sw * _ROI.chest_half_width_shoulder_frac, torso * _ROI.chest_half_width_torso_frac)
-    c = sh + _ROI.chest_center_along_torso_frac * (hip - sh)
+    along = _ROI.virtual_center_along_torso_frac if virtual else _ROI.chest_center_along_torso_frac
+    c = sh + along * (hip - sh)
     hh = _ROI.chest_half_height_torso_frac * torso
     return _clip_box(c[0] - half_w, c[1] - hh, c[0] + half_w, c[1] + hh,
                      frame_w, frame_h)

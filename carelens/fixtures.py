@@ -131,7 +131,7 @@ def run_pose_chain(inp: dict) -> dict:
     tracker = PresenceTracker()
     fall = FallDetector()
     inact = InactivityDetector(seconds=cfg.get("inactivity_seconds", PARAMS.events.inactivity.seconds))
-    events, features, postures, presence = [], [], [], []
+    events, features, postures, presence, framings = [], [], [], [], []
     last_sec, s = None, None
     for i, frame in enumerate(inp["landmarks"]):
         t = inp["t"][i] if "t" in inp else i / fps
@@ -149,6 +149,8 @@ def run_pose_chain(inp: dict) -> dict:
             presence.append({"t": round(t, 3), "state": state})
         if not postures or postures[-1]["posture"] != s.posture:
             postures.append({"t": round(t, 3), "posture": s.posture})
+        if not framings or framings[-1]["framing"] != s.framing:
+            framings.append({"t": round(t, 3), "framing": s.framing})
         if last_sec != math.floor(t):
             last_sec = math.floor(t)
             features.append({"t": round(t, 3), "present": s.present, "posture": s.posture,
@@ -158,8 +160,10 @@ def run_pose_chain(inp: dict) -> dict:
             if ev:
                 events.append({"kind": ev.kind, "t_onset": ev.t_onset, "t_confirmed": ev.t_confirmed,
                                "trigger": ev.details.get("trigger")})
-    return _round({"events": events, "features_1hz": features, "posture_runs": postures,
-                   "presence_runs": presence})
+    out = {"events": events, "features_1hz": features, "posture_runs": postures, "presence_runs": presence}
+    if inp.get("report_framing"):   # W12 desk-framing fixtures
+        out["framing_runs"] = framings
+    return _round(out)
 
 
 def run_activity(inp: dict) -> dict:
@@ -654,6 +658,73 @@ def _blink_fixtures() -> list:
     ]
 
 
+# ------------------------------------------------------------------ desk framing (W12)
+# What MediaPipe Pose reports for a person at a desk (head, shoulders, upper chest; ~60 cm from a laptop or phone camera): the
+# shoulders low in the frame (~0.8 of the height), and the hips, knees and ankles OUTSIDE the frame, with normalised coordinates
+# beyond 1.0, jittery positions and low visibility (0.05-0.3 for the hips). Synthetic numbers modelled on that behaviour.
+
+def _desk_frame(rng, t: float, lean: float = 0.0, br_bpm: float = 15.0) -> np.ndarray:
+    """33x3 normalised landmarks (x / width, y / height, visibility) at time t; ``lean`` (0..1) moves the head and shoulders down
+    and forward (towards the desk)."""
+    lm = np.zeros((P.N_LANDMARKS, 3), np.float32)
+    lm[:, 2] = rng.uniform(0.01, 0.06, P.N_LANDMARKS)            # unmodelled / hidden points
+    breath = 0.002 * math.sin(2 * math.pi * br_bpm / 60.0 * t)
+    dy = 0.15 * lean
+    pts = {P.NOSE: (0.50, 0.42 + dy, 0.999), P.L_EYE: (0.53, 0.37 + dy, 0.995), P.R_EYE: (0.47, 0.37 + dy, 0.995),
+           P.L_EAR: (0.57, 0.39 + dy, 0.93), P.R_EAR: (0.43, 0.39 + dy, 0.93),
+           P.L_SHOULDER: (0.67, 0.80 + dy + breath, 0.985), P.R_SHOULDER: (0.33, 0.80 + dy + breath, 0.985)}
+    for k, (x, y, v) in pts.items():
+        lm[k] = (x + rng.normal(0, 0.0008), y + rng.normal(0, 0.0008), v)
+    hidden = {P.L_HIP: (0.60, 1.45), P.R_HIP: (0.40, 1.45), P.L_KNEE: (0.62, 2.05), P.R_KNEE: (0.38, 2.05),
+              P.L_ANKLE: (0.62, 2.6), P.R_ANKLE: (0.38, 2.6)}
+    for k, (x, y) in hidden.items():
+        v = rng.uniform(0.05, 0.3) if k in (P.L_HIP, P.R_HIP) else rng.uniform(0.005, 0.04)
+        lm[k] = (x + rng.normal(0, 0.02), y + rng.normal(0, 0.03), v)
+    return lm
+
+
+def _desk(name, desc, dur, seed, fps=8.0, lean=None, then_full=None, config=None, level="pose_chain", tol=None, extra=None):
+    """Desk-framing pose_chain fixture. ``lean`` = (t0, ramp_s): lean towards the desk from t0 over ramp_s and stay;
+    ``then_full`` = (t0, posture): from t0 the person has stepped back and the whole body is in view (synth skeleton)."""
+    rng = np.random.default_rng(seed)
+    scn = Scenario([Segment("still", dur, posture=then_full[1], x0=0.5)], jitter=0.0008, seed=seed) if then_full else None
+    frames = []
+    for i in range(int(dur * fps)):
+        t = i / fps
+        if then_full and t >= then_full[0]:
+            lm = scn.pose_landmarks(t)
+        else:
+            k = 0.0 if lean is None else min(1.0, max(0.0, (t - lean[0]) / lean[1]))
+            lm = _desk_frame(rng, t, lean=k)
+        frames.append(np.round(lm[LM_INDICES].astype(float), 4).tolist())   # 4 decimals: keeps the committed files small
+    inp = {"fps": fps, "aspect": ASPECT, "landmark_indices": LM_INDICES, "landmarks": frames, "report_framing": True}
+    if config:
+        inp["config"] = config
+    inp.update(extra or {})
+    if level == "activity":
+        del inp["report_framing"]
+    return _fixture(name, desc, level, inp, tol or TOL_EVENTS)
+
+
+def _desk_fixtures() -> list:
+    return [
+        _desk("desk_upper_body_still",
+              "Desk framing (head, shoulders, upper chest; hips/knees outside the frame with low visibility): present with framing "
+              "upper_body, posture withheld ('unknown'), no fall check; sitting still 20 s with inactivity_seconds=12: one inactivity "
+              "event from upper-body motion.", 20, 961, config={"inactivity_seconds": 12.0}),
+        _desk("desk_lean_forward",
+              "Desk framing; a quick lean towards the desk at 6 s (head and shoulders drop 0.15 frame heights in 0.4 s), then still: "
+              "the fall check is paused in upper-body framing, so no fall event.", 20, 962, lean=(6.0, 0.4)),
+        _desk("desk_then_step_back",
+              "Desk framing 6 s, then the person steps back and the whole body is in view standing: framing upper_body -> full_body, "
+              "posture unknown -> standing.", 12, 963, then_full=(6.0, "stand")),
+        _desk("activity_desk",
+              "Desk framing 16 s (from 08:59:52): present and still, time goes to the optional 'unknown' (upper body only) posture "
+              "bucket, never to sitting or standing.", 16, 964, level="activity", tol=TOL_ACTIVITY,
+              extra={"start": "2026-01-05 08:59:52"}),
+    ]
+
+
 def _activity_fixtures() -> list:
     start = "2026-01-05 08:55:00"
     return [
@@ -765,7 +836,7 @@ def generate_all() -> dict[str, str]:
         _rppg("rppg_disagree_flicker",
               "70 bpm plus a blue-ish colour flicker at 100 bpm: POS and CHROM disagree, so the reading is withheld.",
               32, 70, 208, "light", noise=0.02, interference=(100.0, 0.006, (0.2, 0.2, 1.0))),
-    ] + _audio_fixtures() + _w10_label_fixtures() + _sleep_fixtures() + _mobility_fixtures() + _tremor_fixtures() + _blink_fixtures() + _activity_fixtures()
+    ] + _audio_fixtures() + _w10_label_fixtures() + _sleep_fixtures() + _mobility_fixtures() + _tremor_fixtures() + _blink_fixtures() + _activity_fixtures() + _desk_fixtures()
     return {f["name"] + ".json": json.dumps(f, separators=(",", ":"), allow_nan=False) + "\n"
             for f in fx}
 

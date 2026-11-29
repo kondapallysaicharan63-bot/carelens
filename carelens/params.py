@@ -65,6 +65,8 @@ class Roi(_M):
     chest_half_width_torso_frac: float
     chest_center_along_torso_frac: float
     chest_half_height_torso_frac: float
+    virtual_torso_shoulder_frac: float   # desk framing: torso length in shoulder widths when the hips are out of view
+    virtual_center_along_torso_frac: float   # desk framing: box centre along that torso (higher, so it spans the shoulder line)
 
 
 class Vitals(_M):
@@ -83,6 +85,8 @@ class Features(_M):
     lying_torso_angle_deg: float
     standing_leg_ratio: float
     default_leg_ratio: float
+    upper_body_eye_span_to_size: float   # upper-body framing without both shoulders: body size = eye span x this
+    min_body_size: float                 # upper-body framing: floor of the motion normaliser (frame heights)
 
 
 class Fall(_M):
@@ -276,7 +280,7 @@ def rppg_errors(p: dict) -> List[str]:
     if not (p["min_snr"] > 0 and p["q_snr_full_db"] > 10.0 * math.log10(max(p["min_snr"], 1e-300))):
         e.append("need min_snr > 0 and q_snr_full_db above the gate in dB")
     for k in ("window_s", "step_s", "fs_hz", "max_gap_s", "min_rate_hz", "settle_s", "agree_bpm", "snr_halfwidth_hz",
-              "harm_halfwidth_hz", "pos_window_s", "min_roi_px", "motion_max", "max_brightness_rate",
+              "harm_halfwidth_hz", "pos_window_s", "min_roi_px", "roi_ref_width_px", "motion_max", "max_brightness_rate",
               "brightness_lag_s", "lighting_hold_s"):
         if not p[k] > 0:
             e.append(f"{k} must be > 0")
@@ -323,6 +327,7 @@ class Rppg(_M):
     harm_w3: float
     pos_window_s: float
     min_roi_px: int
+    roi_ref_width_px: float   # browser only: ROI pixel counts are scaled to a frame this wide before the min_roi_px gate
     min_skin_frac: float
     motion_max: float
     motion_frac_max: float

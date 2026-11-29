@@ -266,3 +266,30 @@ def test_cli_purge(tmp_path, capsys):
         st.save_run(make_results("2020-01-01T00:00:00"), name="old")
     S.main(["purge", "--out", str(out), "--days", "7"])
     assert '"runs": 1' in capsys.readouterr().out
+
+
+def test_migration_adds_unknown_posture_column_and_keeps_old_rows(tmp_path):
+    """W12: v2 -> v3 adds timeline_hours.unknown (upper body only); old rows read back with 0."""
+    p = tmp_path / "v2.db"
+    c = sqlite3.connect(p, isolation_level=None)
+    for m in S.MIGRATIONS[:2]:
+        for stmt in m:
+            c.execute(stmt)
+    c.execute("PRAGMA user_version=2")
+    c.execute("INSERT INTO runs (id,name,data_label,start_ts,created_ts) VALUES (1,'old','test',1,1)")
+    c.execute("INSERT INTO timeline_hours VALUES (1,'2026-01-05 08:00',1,2,3,4,5)")
+    c.close()
+    db = open_db(p)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == len(S.MIGRATIONS) >= 3
+    row = db.execute("SELECT sitting, absent, unknown FROM timeline_hours").fetchone()
+    assert tuple(row) == (1, 5, 0)
+    db.close()
+
+
+def test_unknown_posture_round_trips(st):
+    r = make_results()
+    hour = next(iter(r["timeline_by_hour"]), "2026-01-05 08:00")
+    r["timeline_by_hour"] = {hour: {"sitting": 1.0, "standing": 0.0, "walking": 0.0, "lying": 0.0, "absent": 0.0, "unknown": 42.0}}
+    rid = st.save_run(r)
+    assert st.get_run(rid)["timeline_by_hour"][hour]["unknown"] == 42.0
+    assert "unknown" in S._POSTURES

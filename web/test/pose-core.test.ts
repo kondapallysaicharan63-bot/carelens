@@ -98,7 +98,7 @@ describe('PresenceTracker', () => {
 
 const still = (t: number, over: Partial<BodyState> = {}): BodyState => ({
   t, present: true, height: 0.6, extent: 0.6, torsoAngle: 5, hipY: 0.55, center: [0.5, 0.55], motion: 0, speedX: 0,
-  posture: 'standing', landmarks: null, ...over,
+  posture: 'standing', landmarks: null, framing: 'full_body', ...over,
 });
 
 describe('FallDetector', () => {

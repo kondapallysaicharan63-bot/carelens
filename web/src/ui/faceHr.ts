@@ -7,7 +7,7 @@ import { FaceRPPG, assertRppgParams, type RppgParams, type RppgReason, type Rppg
 import { FrameClock } from '../capture/ppgSampler';
 import { DistinctFrames } from '../capture/distinct';
 import type { FrameMeta } from '../capture/frames';
-import { FaceRoiSampler, contentRect, eyeSpan, faceMotion, polysCentroid, roiPolygons, type Pt, type RoiPolys } from '../capture/faceRoi';
+import { FaceRoiSampler, faceWidthFrac, contentRect, eyeSpan, faceMotion, polysCentroid, roiPolygons, type FaceRoiSample, type Pt, type RoiPolys } from '../capture/faceRoi';
 import { PoseScheduler } from '../core/scheduler';
 import { seedAndSubscribe } from './controls';
 import { el } from './dom';
@@ -73,6 +73,8 @@ export interface FaceHooks {
   onOutline(polys: RoiPolys | null, videoW: number, videoH: number): void;
   /** frame processing threw (true) / recovered (false) */
   onError?(failing: boolean): void;
+  /** every face inference (Details panel): model time, detected or not, face width as a fraction of the frame width, ROI sample */
+  onDetect?(d: { ms: number; detected: boolean; widthFrac: number; sample: FaceRoiSample | null }): void;
 }
 
 type Subscribe = (video: HTMLVideoElement, cb: (nowMs: number, meta?: FrameMeta) => void) => () => void;
@@ -182,7 +184,11 @@ export class FaceHrSession {
     const hrFrame = hrOn && t !== null;
     const blinkFrame = blinkOn && verdict !== 'skip' && tb !== null;
     if (!hrFrame && !blinkFrame) return;
+    const t0 = performance.now();
     const lm = this.handle.detect(video, now);
+    const inferMs = performance.now() - t0;
+    let sample: FaceRoiSample | null = null;
+    const report = () => this.hooks.onDetect?.({ ms: inferMs, detected: !!lm, widthFrac: lm ? faceWidthFrac(lm) : 0, sample });
     if (blinkFrame) {
       let emit = true;
       if (verdict === 'unknown') {
@@ -192,7 +198,7 @@ export class FaceHrSession {
       }
       if (emit) this.hooks.onLandmarks?.({ t: tb!, lm, aspect, reliable: verdict === 'new' });
     }
-    if (!hrFrame) return;
+    if (!hrFrame) { report(); return; }
     let u: RppgUpdate | null;
     if (!lm) {
       this.prev = null;
@@ -205,9 +211,12 @@ export class FaceHrSession {
       const motion = faceMotion(this.prev, c, t! - this.prevT, eyeSpan(lm, aspect), aspect);
       this.prev = c; this.prevT = t!;
       const s = this.sampler.sample(video, polys);
+      sample = s;
+      report();
       if (!s) return; // empty mask (polygons fully outside the frame)
       u = this.core.update(t!, s.rgb, s.px, motion, s.brightness, s.skinFrac);
     }
+    if (!lm) report();
     if (u) this.hooks.onUpdate(u);
   }
 }

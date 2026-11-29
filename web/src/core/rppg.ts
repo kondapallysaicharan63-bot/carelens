@@ -10,7 +10,7 @@ import {
 
 export interface RppgParams extends SpectralParams {
   window_s: number; step_s: number; fs_hz: number; max_gap_s: number; min_rate_hz: number;
-  zero_pad_factor: number; pos_window_s: number; min_roi_px: number; min_skin_frac: number; motion_max: number; motion_frac_max: number;
+  zero_pad_factor: number; pos_window_s: number; min_roi_px: number; roi_ref_width_px: number; min_skin_frac: number; motion_max: number; motion_frac_max: number;
   min_brightness: number; max_brightness: number; max_brightness_rate: number; brightness_lag_s: number;
   lighting_hold_s: number; settle_s: number; min_snr: number; agree_bpm: number; q_snr_full_db: number;
   q_w_snr: number; q_w_agree: number; q_w_motion: number;
@@ -50,7 +50,7 @@ export function rppgErrors(p: RppgParams): string[] {
     e.push('need min_snr > 0 and q_snr_full_db above the gate in dB');
   }
   for (const k of ['window_s', 'step_s', 'fs_hz', 'max_gap_s', 'min_rate_hz', 'settle_s', 'agree_bpm', 'snr_halfwidth_hz',
-    'harm_halfwidth_hz', 'pos_window_s', 'min_roi_px', 'motion_max', 'max_brightness_rate', 'brightness_lag_s', 'lighting_hold_s'] as const) {
+    'harm_halfwidth_hz', 'pos_window_s', 'min_roi_px', 'roi_ref_width_px', 'motion_max', 'max_brightness_rate', 'brightness_lag_s', 'lighting_hold_s'] as const) {
     if (!(p[k] > 0)) e.push(`${k} must be > 0`);
   }
   if (p.zero_pad_factor < 1) e.push('zero_pad_factor must be >= 1');

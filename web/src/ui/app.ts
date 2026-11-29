@@ -37,6 +37,8 @@ import { BLINK_NOTE, buildBlinkCard, type BlinkCard } from './blinkCard';
 import { ACTIVITY_NOTE, buildActivityCard, type ActivityCard } from './activityCard';
 import { buildTremorTest, TREMOR_NOTE, TREMOR_PARAMS, type TremorTest } from './tremorTest';
 import { buildMovementTests, MOVEMENT_PARAMS, MOVEMENT_NOTE, type MovementTests } from './movementTests';
+import { buildDetailsPanel, Diagnostics, FpsMeter, type ModelName } from './diagnostics';
+import { framingOf } from '../core/features';
 
 type Theme = 'auto' | 'light' | 'dark';
 type Mode = 'standard' | 'fingertip';
@@ -75,6 +77,22 @@ export function mountApp(root: HTMLElement): void {
     return r;
   };
   let gen = 0; // capture generation: bumped on every Stop/Start so stale async work can bail out
+  // Details panel (W12): live diagnostics, off by default, toggled from the header
+  const diag = new Diagnostics();
+  const details = buildDetailsPanel(diag);
+  let stopFps: (() => void) | null = null;
+  /** wrap a model loader so the Details panel shows loading / ready (+ delegate, GPU fallback reason) / failed (+ error) */
+  const tracked = <H extends { delegate?: string; gpuError?: string }>(name: ModelName, load: () => Promise<H>) => async (): Promise<H> => {
+    diag.setModel(name, 'loading');
+    try {
+      const h = await load();
+      diag.setModel(name, 'ready', { delegate: h.delegate, gpuError: h.gpuError });
+      return h;
+    } catch (err) {
+      diag.setModel(name, 'failed', { error: err instanceof Error ? err.message : String(err) });
+      throw err;
+    }
+  };
 
   const savedCam = safeGet('videoDeviceId');
   if (savedCam) choice.videoDeviceId = savedCam;
@@ -101,11 +119,11 @@ export function mountApp(root: HTMLElement): void {
   const header = el(
     'header',
     { class: 'site-header' },
-    el('div', { class: 'wrap bar' }, el('h1', {}, 'CareLens'), el('nav', {}, el('a', { href: '#not-offered' }, 'Not offered'), themeBtn)),
+    el('div', { class: 'wrap bar' }, el('h1', {}, 'CareLens'), el('nav', {}, el('a', { href: '#not-offered' }, 'Not offered'), details.toggle, themeBtn)),
   );
   const main = el('main', { class: 'wrap' });
   const footer = el('footer', { class: 'wrap foot' }, el('p', {}, 'Not a medical device. Nothing leaves your device: no uploads, no accounts, no tracking.'));
-  root.replaceChildren(header, main, footer);
+  root.replaceChildren(header, el('div', { class: 'wrap' }, details.root), main, footer);
 
   const notOffered = el('section', { id: 'not-offered', class: 'panel' }, el('h2', {}, 'Why some measurements aren’t offered'));
   const dl = el('dl', { class: 'no-list' });
@@ -234,6 +252,8 @@ export function mountApp(root: HTMLElement): void {
   // ---- live ----
   function stopAll(): void {
     gen++;
+    stopFps?.();
+    stopFps = null;
     if (poseSession) handTestHold.remove(poseSession);
     poseSession?.end();
     poseSession = null;
@@ -276,8 +296,17 @@ export function mountApp(root: HTMLElement): void {
       const brLog = new BreathCameraLogger(rec, params.vitals.breathing.step_s);
       pose.hooks = {
         ...h,
+        onDetect(d) {
+          diag.inference('pose', d.ms);
+          diag.setPose(d.lm, framingOf(d.lm, params.features.min_visibility));
+        },
         onView(v) {
           h.onView(v);
+          const st = v.state;
+          diag.setReason('in view', v.held ? 'held' : st.present ? `present (${st.framing})` : 'absent');
+          diag.setReason('posture', st.present ? st.posture : 'absent');
+          diag.setReason('breathing (camera)', v.breathing.estimate?.reported ? 'reported' : v.breathing.status);
+          diag.setReason('fall check', !st.present ? 'absent' : st.framing === 'upper_body' ? 'paused (upper body only)' : 'on');
           brLog.onView(v);
           movement?.onView(v);
           activity?.onView(v);
@@ -300,7 +329,7 @@ export function mountApp(root: HTMLElement): void {
         onActive: (active) => { handTestHold.hold(active); if (active) movement?.reset(); },
         getDeclaredFps: () => stream?.getVideoTracks()[0]?.getSettings?.().frameRate ?? null,
         tp: TREMOR_PARAMS, record: (row) => void rec.addMobilitySummary(row), subscribe: onVideoFrame, getVideo: () => video,
-        loadHand: async () => (import.meta.env.VITE_E2E === '1' ? (await import('../e2e/scriptedHand')).createScriptedHand : createHandLandmarker)(),
+        loadHand: tracked('hand', async () => (import.meta.env.VITE_E2E === '1' ? (await import('../e2e/scriptedHand')).createScriptedHand : createHandLandmarker)()),
       })
       : undefined;
     tremorTest = tremor ?? null;
@@ -330,8 +359,13 @@ export function mountApp(root: HTMLElement): void {
       const h = face.hooks;
       face.hooks = {
         ...h,
+        onDetect(d) {
+          diag.inference('face', d.ms);
+          diag.setFace({ detected: d.detected, widthPct: 100 * d.widthFrac, roiPx: d.sample?.px ?? null, maskPx: d.sample?.maskPx ?? null, skinFrac: d.sample?.skinFrac ?? null });
+        },
         onUpdate(u) {
           h.onUpdate(u);
+          diag.setReason('heart rate (face)', u.reason);
           rec.addEstimate({ metric: 'hr_face', value: u.bpm, quality: u.quality, reported: u.reported && u.bpm !== null, reason: u.reason, span_s: u.span_s });
         },
       };
@@ -372,6 +406,20 @@ export function mountApp(root: HTMLElement): void {
           sleep.setModel(ys);
           if (ys === 'ready') nightPanel?.setSummary(NIGHT_LISTENING);
           if (ys === 'failed') nightPanel?.setSummary('The sound model did not load, so nothing can be counted. ' + (msg ?? ''));
+        },
+      };
+    }
+    if (audio) {
+      const h = audio.hooks;
+      audio.hooks = {
+        ...h,
+        onYamnet(ys, msg) {
+          h.onYamnet(ys, msg);
+          diag.setModel('yamnet', ys, ys === 'failed' ? { error: msg ?? 'unknown error' } : {});
+        },
+        onBreath(u) {
+          h.onBreath(u);
+          diag.setReason('breathing (sound)', u.reason);
         },
       };
     }
@@ -428,6 +476,13 @@ export function mountApp(root: HTMLElement): void {
         }
         if (g !== gen) return false;
         status.textContent = `Camera: ${vtrack.label || 'unnamed camera'}`;
+        stopFps?.();
+        const meter = new FpsMeter();
+        stopFps = onVideoFrame(video, (now, meta) => {
+          const q = (video as { getVideoPlaybackQuality?: () => { totalVideoFrames: number } }).getVideoPlaybackQuality?.();
+          meter.frame(now, meta?.mediaTime, q?.totalVideoFrames);
+          diag.setVideo(video.videoWidth, video.videoHeight, meter.fps);
+        });
         const black = await detectBlackVideo(video);
         if (g !== gen) return false;
         if (black) {
@@ -504,7 +559,7 @@ export function mountApp(root: HTMLElement): void {
     blink?.onActiveChange((a) => fsession.setBlinkActive(a)); // one face model for both cards: it runs while either is on
     // End-to-end builds only (vite --mode e2e): replay scripted eye landmarks when the test page supplies them, else the real model.
     const loadFace = import.meta.env.VITE_E2E === '1' ? async () => (await import('../e2e/scriptedFace')).createScriptedFace(createFaceLandmarker) : createFaceLandmarker;
-    const faceLoad = fsession.load(loadFace, video).then(
+    const faceLoad = fsession.load(tracked('face', loadFace), video).then(
       () => { if (!fsession.isEnded) { face!.setLoadState('ready'); blink?.setLoadState('ready'); } },
       (err) => {
         if (fsession.isEnded) return;
@@ -523,11 +578,11 @@ export function mountApp(root: HTMLElement): void {
       // End-to-end builds only (vite --mode e2e): replay a scripted landmark sequence instead of the real model.
       // The condition is a build-time constant, so the dynamic import and the provider are removed from production builds.
       const loader = import.meta.env.VITE_E2E === '1' ? (await import('../e2e/scriptedPose')).createScriptedPose : createPoseLandmarker;
-      await session.load(loader, video);
+      await session.load(tracked('pose', loader), video);
       if (!session.isEnded) pose!.setStatus('Looking for you…');
     } catch (err) {
       if (!session.isEnded) {
-        pose!.setStatus('Pose model failed to load: ' + (err instanceof Error ? err.message : String(err)));
+        pose!.setModelFailed(err instanceof Error ? err.message : String(err));
         movement?.disable('The pose model failed to load, so movement tests cannot run.');
       }
     }

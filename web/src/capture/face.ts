@@ -7,6 +7,8 @@ export interface FaceHandle {
   /** 478 normalised landmarks of the first face, or null when no face is found. */
   detect(video: HTMLVideoElement, ts: number): Pt[] | null;
   delegate: string;
+  /** why the GPU delegate failed (then the CPU one runs) */
+  gpuError?: string;
   close(): void;
 }
 
@@ -20,16 +22,19 @@ export async function createFaceLandmarker(): Promise<FaceHandle> {
       numFaces: 1,
     });
   let delegate = 'GPU';
+  let gpuError: string | undefined;
   let landmarker: FaceLandmarker;
   try {
     landmarker = await make('GPU');
-  } catch {
+  } catch (err) {
+    gpuError = err instanceof Error ? err.message : String(err); // shown in the Details panel, never swallowed silently
     delegate = 'CPU';
     landmarker = await make('CPU');
   }
   let last = -1;
   return {
     delegate,
+    gpuError,
     detect(video, ts) {
       if (ts <= last) ts = last + 1; // MediaPipe needs strictly increasing timestamps
       last = ts;

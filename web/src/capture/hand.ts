@@ -13,6 +13,8 @@ export interface HandDetection {
 export interface HandHandle {
   detect(video: HTMLVideoElement, ts: number): HandDetection | null;
   delegate?: string;
+  /** why the GPU delegate failed (then the CPU one runs) */
+  gpuError?: string;
   close(): void;
 }
 
@@ -30,16 +32,19 @@ export async function createHandLandmarker(): Promise<HandHandle> {
       minTrackingConfidence: 0.5,
     });
   let delegate = 'GPU';
+  let gpuError: string | undefined;
   let landmarker: HandLandmarker;
   try {
     landmarker = await make('GPU');
-  } catch {
+  } catch (err) {
+    gpuError = err instanceof Error ? err.message : String(err); // shown in the Details panel, never swallowed silently
     delegate = 'CPU';
     landmarker = await make('CPU');
   }
   let last = -1;
   return {
     delegate,
+    gpuError,
     detect(video, ts) {
       if (ts <= last) ts = last + 1; // MediaPipe needs strictly increasing timestamps
       last = ts;

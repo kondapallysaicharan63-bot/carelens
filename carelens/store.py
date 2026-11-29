@@ -96,9 +96,13 @@ MIGRATIONS: list[list[str]] = [
         "CREATE INDEX idx_alerts_due ON alerts(status, next_attempt_ts)",
         "CREATE INDEX idx_alerts_dedupe ON alerts(camera_id, kind, created_ts)",
     ],
+    [
+        # W12: "unknown" posture = present with only the upper body in view (desk framing); 0 for older runs
+        "ALTER TABLE timeline_hours ADD COLUMN unknown REAL NOT NULL DEFAULT 0",
+    ],
 ]
 
-_POSTURES = ("sitting", "standing", "walking", "lying", "absent")
+_POSTURES = ("sitting", "standing", "walking", "lying", "absent", "unknown")
 _VITALS = (("hr", "heart_rate", "bpm"), ("br", "breathing_rate", "breaths/min"))
 _WINDOW_KEYS = {"t", "value", "quality", "reported"}
 
@@ -237,7 +241,7 @@ class Store:
                 "INSERT OR REPLACE INTO posture_track VALUES (?,?,?,?)",
                 [(rid, p["t"], p["posture"], p["motion"]) for p in results["posture_track"]])
             db.executemany(
-                "INSERT INTO timeline_hours VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO timeline_hours (run_id, hour_label, " + ", ".join(_POSTURES) + ") VALUES (?,?,?,?,?,?,?,?)",
                 [(rid, h, *[v.get(p, 0.0) for p in _POSTURES])
                  for h, v in results["timeline_by_hour"].items()])
             db.executemany(
@@ -431,7 +435,8 @@ class Store:
                         "details": json.loads(e["details_json"] or "{}"), "clip": e["clip_path"]}
                        for e in db.execute("SELECT * FROM events WHERE run_id=? ORDER BY rowid",
                                            (run_id,))],
-            "timeline_by_hour": {h["hour_label"]: {p: h[p] for p in _POSTURES}
+            # "unknown" (upper body only) is listed only when non-zero, as ActivityTimeline.to_dict does
+            "timeline_by_hour": {h["hour_label"]: {p: h[p] for p in _POSTURES if p != "unknown" or h[p]}
                                  for h in db.execute("SELECT * FROM timeline_hours WHERE "
                                                      "run_id=? ORDER BY hour_label", (run_id,))},
             "posture_track": [{"t": p["t"], "posture": p["posture"], "motion": p["motion"]}

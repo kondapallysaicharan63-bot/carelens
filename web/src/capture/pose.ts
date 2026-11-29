@@ -7,6 +7,8 @@ export interface PoseHandle {
   /** 33 landmark rows [x, y, visibility] (x, y normalised by frame width / height) of the first person, or null. */
   detect(video: HTMLVideoElement, ts: number): Landmarks | null;
   delegate?: string;
+  /** why the GPU delegate failed (then the CPU one runs) */
+  gpuError?: string;
   close(): void;
 }
 
@@ -20,16 +22,19 @@ export async function createPoseLandmarker(): Promise<PoseHandle> {
       numPoses: 1,
     });
   let delegate = 'GPU';
+  let gpuError: string | undefined;
   let landmarker: PoseLandmarker;
   try {
     landmarker = await make('GPU');
-  } catch {
+  } catch (err) {
+    gpuError = err instanceof Error ? err.message : String(err); // shown in the Details panel, never swallowed silently
     delegate = 'CPU';
     landmarker = await make('CPU');
   }
   let last = -1;
   return {
     delegate,
+    gpuError,
     detect(video, ts) {
       if (ts <= last) ts = last + 1; // MediaPipe needs strictly increasing timestamps
       last = ts;

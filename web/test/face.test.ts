@@ -38,7 +38,7 @@ describe('face ROI helpers', () => {
   it('maskedMean averages only masked (and skin) pixels', () => {
     // 4 pixels: skin A (masked), skin B (masked), hair (masked), skin C (not masked)
     const img = [224, 172, 150, 255, 180, 125, 95, 255, 20, 20, 20, 255, 10, 10, 10, 255];
-    const mask = [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 0];
+    const mask = [1, 1, 1, 0]; // one entry per pixel
     const s = maskedMean(img, mask, 4, P, true)!;
     expect(s.px).toBe(3);
     expect(s.skinFrac).toBeCloseTo(2 / 3, 9);
@@ -46,9 +46,9 @@ describe('face ROI helpers', () => {
     const all = maskedMean(img, mask, 4, P, false)!;
     expect(all.px).toBe(3);
     expect(all.skinFrac).toBe(1);
-    const none = maskedMean([20, 20, 20, 255], [0, 0, 0, 255], 1, P, true)!;
+    const none = maskedMean([20, 20, 20, 255], [1], 1, P, true)!;
     expect(none).toMatchObject({ px: 1, skinFrac: 0, brightness: 0 }); // all rejected by the filter: skin_filter, not too_small
-    expect(maskedMean(img, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4, P, true)).toBeNull();
+    expect(maskedMean(img, [0, 0, 0, 0], 4, P, true)).toBeNull();
   });
 });
 

@@ -6,7 +6,7 @@
 <title>Room wellness monitor</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fcfcfb; --ink:#1d2430; --muted:#6b7480; --line:#e3e6ea;
-          --sit:#5b8def; --stand:#3fb68b; --walk:#f0a540; --lie:#d9534f; --absent:#c8ccd2;
+          --sit:#5b8def; --stand:#3fb68b; --walk:#f0a540; --lie:#d9534f; --absent:#c8ccd2; --unknown:#8e7cc3;
           --banner-bg:#fff4d6; --banner-line:#f0d58a; --alerts-bg:#fff1f0; --alerts-line:#f0b4ae; --ev-bg:#fbfbfc;
           --viz-grid:#e1e0d9; --viz-axis:#c3c2b7; --viz-ink2:#52514e; --viz-hatch:#898781;
           --cam-0:#2a78d6; --cam-1:#eb6834; --cam-2:#1baf7a; --cam-3:#eda100;
@@ -108,7 +108,7 @@
 </main>
 <footer>Wellness aid &mdash; not for emergencies. <span id="falsealarms"></span></footer>
 <script>
-const COLORS = {sitting:'var(--sit)', standing:'var(--stand)', walking:'var(--walk)', lying:'var(--lie)', absent:'var(--absent)'};
+const COLORS = {sitting:'var(--sit)', standing:'var(--stand)', walking:'var(--walk)', lying:'var(--lie)', absent:'var(--absent)', unknown:'var(--unknown)'};
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt = (s) => { s = Math.round(s); return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`; };
 
@@ -142,7 +142,7 @@ async function load(id) {
   for (const e of r.events) svg += `<line x1="${e.t_onset/dur*w}" x2="${e.t_onset/dur*w}" y1="0" y2="${h}" stroke="var(--ink)" stroke-width="2"/>`;
   svg += `<text x="0" y="${h+12}">0:00</text><text x="${w-30}" y="${h+12}">${fmt(dur)}</text></svg>`;
   document.getElementById('track').innerHTML = svg;
-  document.getElementById('legend').innerHTML = Object.entries(COLORS).map(([k,c]) => `<span><i style="background:${c}"></i>${k}</span>`).join('') + '<span>| line = event</span>';
+  document.getElementById('legend').innerHTML = Object.entries(COLORS).map(([k,c]) => `<span><i style="background:${c}"></i>${k === 'unknown' ? 'upper body only' : k}</span>`).join('') + '<span>| line = event</span>';
   // events
   document.getElementById('events').innerHTML = r.events.length ? r.events.map(e =>
     `<div class="ev ${esc(e.kind)}"><b>${{fall:'Possible fall', inactivity:'Inactivity', camera_offline:'Camera offline'}[e.kind] || esc(e.kind)}</b> at ${fmt(e.t_onset)} (confirmed ${fmt(e.t_confirmed)})<br>${esc(e.message)}
@@ -153,7 +153,7 @@ async function load(id) {
   document.getElementById('brstat').innerHTML = statBlock(r.breathing_rate.summary, '/min');
   document.getElementById('br').innerHTML = lineChart(r.breathing_rate.windows, {lo:5, hi:30, unit:'/min'});
   // timeline
-  const P = ['sitting','standing','walking','lying','absent'];
+  const P = ['sitting','standing','walking','lying','absent','unknown'];
   document.getElementById('timeline').innerHTML = '<table><tr><th>Hour</th>' + P.map(p => `<th>${p}</th>`).join('') + '</tr>' +
     Object.entries(r.timeline_by_hour).map(([hr, v]) => `<tr><td>${esc(hr)}</td>` + P.map(p => `<td>${fmt(v[p]||0)}</td>`).join('') + '</tr>').join('') + '</table><div class="sub">minutes:seconds</div>';
   document.getElementById('gait').innerHTML = r.gait_segments.length ? '<table><tr><th>Start</th><th>Duration</th><th>Speed (m/s, approx)</th><th>Trunk sway (°)</th></tr>' +
